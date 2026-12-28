@@ -65,6 +65,11 @@ struct IPhone13Tests {
         for _ in 0..<40 { if try await value("innerHeight") == "280" { break }; try await Task.sleep(for: .milliseconds(50)) }
         #expect(try await value("[innerWidth, innerHeight, screen.width, outerWidth].join()") == "\(Int(simulator.phone.layout.page.width)),280,390,844")
 
+        let inset = "(() => { const s = document.createElement('style'); s.textContent = 'body { outline-offset: env(safe-area-inset-bottom) }'; document.head.append(s) })()"
+        _ = try await value(inset)
+        for _ in 0..<40 { if try await value("getComputedStyle(document.body).outlineOffset") == "20px" { break }; try await Task.sleep(for: .milliseconds(50)) }
+        #expect(try await value("getComputedStyle(document.body).outlineOffset") == "20px")
+
         try simulator.startRecording(to: FileManager.default.temporaryDirectory.appending(path: "thirteen-\(UUID().uuidString).mp4"))
         #expect(await !run("device", "duo").ok, "not while recording")
         try FileManager.default.removeItem(at: try await simulator.stopRecording())

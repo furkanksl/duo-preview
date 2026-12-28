@@ -341,10 +341,11 @@ final class DeviceScene {
 
     private func light() {
         scene.lightingEnvironment.contents = Self.studio()
-        scene.lightingEnvironment.intensity = 1.7
+        // The iPhone 13's pale back would burn out under the light that suits the Duo's metal.
+        scene.lightingEnvironment.intensity = model.folds ? 1.7 : 1.05
         let key = SCNLight()
         key.type = .directional
-        key.intensity = 520
+        key.intensity = model.folds ? 520 : 260
         let node = SCNNode()
         node.light = key
         node.position = SCNVector3(-14, 22, 30)
