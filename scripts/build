@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$project_dir"
+
+if [ -z "$(printenv SDKROOT || true)" ]; then
+    sdk_path=$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)
+    xcode_sdk=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+    if [ -f "$sdk_path/SDKSettings.json" ]; then
+        export SDKROOT="$sdk_path"
+    elif [ -f "$xcode_sdk/SDKSettings.json" ]; then
+        export SDKROOT="$xcode_sdk"
+    fi
+fi
+
+export CLANG_MODULE_CACHE_PATH="$project_dir/.build/clang-module-cache"
+export SWIFTPM_MODULECACHE_OVERRIDE="$project_dir/.build/manifest-module-cache"
+build_package() {
+    case "$(swift build --help)" in
+        *-debug-info-format*) set -- -debug-info-format none "$@" ;;
+    esac
+    # This dependency-free manifest also builds inside managed shells where SwiftPM cannot nest sandbox-exec.
+    swift build --configuration release --disable-sandbox --cache-path .build/cache --config-path .build/config --security-path .build/security "$@"
+}
+build_package >&2
+
+build_bin=$(build_package --show-bin-path)
+app="$project_dir/dist/Duo Preview.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ui" "$app/Contents/Resources/model"
+cp "$build_bin/DuoPreview" "$app/Contents/MacOS/DuoPreview"
+cp "$build_bin/duo" "$project_dir/dist/duo"
+cp "$project_dir/scripts/Info.plist" "$app/Contents/Info.plist"
+cp "$project_dir/ui/demo.html" "$app/Contents/Resources/ui/"
+if [ -f "$project_dir/scripts/AppIcon.icns" ]; then cp "$project_dir/scripts/AppIcon.icns" "$app/Contents/Resources/"; fi
+cp -R "$project_dir/model/local" "$app/Contents/Resources/model/"
+codesign --force --sign - "$app" 2>/dev/null
+printf '%s\n' "$app"

@@ -1,0 +1,127 @@
+import AppKit
+import DuoIPC
+import SceneKit
+import Testing
+@testable import DuoPreview
+
+/// Drives the whole app with Mac mouse events, the way a person does.
+@MainActor
+@Suite(.serialized)
+struct PhoneTests {
+    private func ready() async throws -> Simulator {
+        _ = NSApplication.shared
+        let simulator = try Simulator(assets: Assets.locate())
+        simulator.drive(true)
+        simulator.window.setFrameOrigin(CGPoint(x: 40, y: 40))
+        simulator.window.orderBack(nil)
+        try await simulator.waitForPage()
+        return simulator
+    }
+
+    private func press(_ simulator: Simulator, _ view: NSView, _ point: CGPoint) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                                                        windowNumber: simulator.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            type == .leftMouseDown ? view.mouseDown(with: event) : view.mouseUp(with: event)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    @Test func clicksReachThePageOnBentGlass() async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        simulator.setAngle(120, live: false)
+        try await simulator.waitForPose()
+        _ = try await simulator.site.evaluateJavaScript("addEventListener('click', e => window.hit = [e.clientX, e.clientY, e.isTrusted]); 1")
+        // A point on the half that stays still, so its place on screen is simple to work out.
+        let layout = simulator.phone.layout, target = CGPoint(x: 700, y: 300)
+        let onStage = simulator.stage.projectPoint(simulator.device.corner(.inner, u: target.x / layout.size.width,
+                                                                           v: (target.y + layout.page.minY) / layout.size.height))
+        try await press(simulator, simulator.stage, CGPoint(x: onStage.x, y: onStage.y))
+        let hit = try #require(try await simulator.site.evaluateJavaScript("window.hit") as? [Any])
+        #expect(abs((hit[0] as! Double) - target.x) <= 2 && abs((hit[1] as! Double) - target.y) <= 2, "landed at \(hit)")
+        #expect(hit[2] as? Bool == true)
+    }
+
+    @Test func addressIsTypedOnThePhone() async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        let phone = simulator.phone
+        func tap(_ x: CGFloat, _ y: CGFloat) { phone.touchDown(CGPoint(x: x, y: y)); phone.touchUp(CGPoint(x: x, y: y)) }
+        tap(190, 622)
+        #expect(phone.chromeState.draft == "duo://demo")
+        #expect(phone.chromeState.keyboard != nil)
+        let key = try #require(phone.chrome.items.first { $0.action == .key("q") })
+        tap(key.rect.midX, key.rect.midY)
+        #expect(phone.chromeState.draft == "q")
+        phone.insertText("w", replacementRange: NSRange())
+        #expect(phone.chromeState.draft == "qw")
+        phone.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(phone.chromeState.draft == nil && phone.chromeState.keyboard == nil)
+        #expect(simulator.url == "duo://demo")
+    }
+
+    @Test func pageStateSurvivesFolding() async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        _ = try await simulator.site.evaluateJavaScript("window.marker = 'same page'; document.querySelector('#message').value = 'kept'; 1")
+        for angle in [180.0, 90, 0] {
+            simulator.setAngle(angle, live: false)
+            try await simulator.waitForPose()
+            let inner = try await simulator.site.evaluateJavaScript("[innerWidth, innerHeight]") as? [Double]
+            let viewport = simulator.phone.layout.viewport
+            let wanted: [Double] = [Double(viewport.width), Double(viewport.height)]
+            #expect(inner == wanted, "page says \(inner ?? []), layout says \(wanted)")
+        }
+        #expect(try await simulator.site.evaluateJavaScript("window.marker + document.querySelector('#message').value") as? String == "same pagekept")
+    }
+
+    /// Clicks go through the window, because that is where macOS decides which view gets the keyboard.
+    @Test(arguments: [180.0, 120])
+    func onScreenKeysKeepTheFieldFocused(_ angle: Double) async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        simulator.setAngle(angle, live: false)
+        try await simulator.waitForPose()
+        let phone = simulator.phone, stage = simulator.stage
+        _ = await simulator.handle(Request(command: "tap", arguments: ["#message"]))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(simulator.window.firstResponder === simulator.site)
+        _ = try await simulator.site.evaluateJavaScript("""
+            window.lost = []; addEventListener('blur', () => lost.push('window'));
+            document.querySelector('#message').addEventListener('blur', () => lost.push('field')); 1
+            """)
+        for letter in ["s", "e", "l", "a", "m"] {
+            let key = try #require(phone.chrome.items.first { if case .key(let k)? = $0.action { k.lowercased() == letter } else { false } })
+            let size = phone.layout.size, center = CGPoint(x: key.rect.midX, y: key.rect.midY)
+            let place: CGPoint
+            if angle == 180 {
+                place = phone.convert(CGPoint(x: center.x / size.width * phone.bounds.width, y: center.y / size.height * phone.bounds.height), to: nil)
+            } else {
+                // Search the stage for the spot that shows this key, which holds on either half of the bent glass.
+                var best = (CGFloat.infinity, CGPoint.zero)
+                for x in stride(from: 0, to: stage.bounds.width, by: 6) {
+                    for y in stride(from: 0, to: stage.bounds.height, by: 6) {
+                        guard let glass = simulator.glassPoint(CGPoint(x: x, y: y)) else { continue }
+                        let distance = hypot(glass.x - center.x, glass.y - center.y)
+                        if distance < best.0 { best = (distance, CGPoint(x: x, y: y)) }
+                    }
+                }
+                place = stage.convert(best.1, to: nil)
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                simulator.window.sendEvent(try #require(NSEvent.mouseEvent(
+                    with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: simulator.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            #expect(simulator.window.firstResponder === simulator.site, "lost to \(String(describing: simulator.window.firstResponder))")
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await simulator.site.evaluateJavaScript("lost.join()") as? String == "")
+        let typed = try await simulator.site.evaluateJavaScript("document.querySelector('#message').value") as? String
+        #expect(typed?.lowercased() == "selam", "typed \(typed ?? "nothing")")
+        #expect(phone.chromeState.keyboard != nil)
+    }
+}

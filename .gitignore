@@ -1,0 +1,7 @@
+/.references/
+/.build/
+/.swiftpm/
+/dist/
+/node_modules/
+/model/local/
+/.legacy/

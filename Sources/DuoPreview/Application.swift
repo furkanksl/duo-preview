@@ -1,0 +1,133 @@
+import AppKit
+import DuoIPC
+import SwiftUI
+
+@main
+@MainActor
+struct Application {
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        application.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { application.run() }
+    }
+}
+
+@MainActor
+private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var simulator: Simulator?
+    private var toolbar: BrowserToolbar?
+    private var listener: Listener?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            let simulator = try Simulator(assets: Assets.locate())
+            self.simulator = simulator
+            toolbar = BrowserToolbar(simulator)
+            overlay(OverlayView(rootView: ControlBar(simulator: simulator)), bottom: 24)
+            let notice = OverlayView(rootView: Notice(simulator: simulator))
+            notice.interactive = false
+            overlay(notice, bottom: 80)
+            addMenu()
+            simulator.window.delegate = self
+            if !simulator.window.setFrameUsingName("Simulator") { simulator.window.center() }
+            simulator.window.setFrameAutosaveName("Simulator")
+            // Opened by a terminal, the app stays out of the way of whatever you are doing.
+            if ProcessInfo.processInfo.arguments.contains("--background") {
+                simulator.window.orderBack(nil)
+            } else {
+                simulator.window.makeKeyAndOrderFront(nil)
+                NSApplication.shared.activate()
+            }
+            listener = try Listener { [weak simulator] request, complete in
+                Task { @MainActor in
+                    guard let simulator else { return complete(Reply(ok: false, message: "The app is closing.")) }
+                    complete(await simulator.handle(request))
+                }
+            }
+        } catch {
+            let alert = NSAlert(error: (error as NSError).code == Int(EADDRINUSE) ? PreviewError("Duo Preview is already running.") : error)
+            alert.runModal()
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
+    private func overlay(_ view: NSView, bottom: CGFloat) {
+        guard let content = simulator?.window.contentView else { return }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.wantsLayer = true
+        view.layer?.zPosition = 5
+        content.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            view.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -bottom),
+        ])
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func windowDidBecomeKey(_ notification: Notification) { if NSApplication.shared.isActive { simulator?.drive(false) } }
+
+    @objc private func focusAddress() { toolbar?.focus() }
+    @objc private func reload() { simulator?.reload() }
+    @objc private func goBack() { simulator?.site.goBack() }
+    @objc private func goForward() { simulator?.site.goForward() }
+    @objc private func demo() { simulator?.open(Assets.demoAddress) }
+    @objc private func screenshot() { simulator?.captureToDesktop() }
+    @objc private func rotate() { simulator?.turn() }
+    @objc private func faceFront() { simulator?.look(yaw: 0, pitch: 0) }
+    @objc private func pose(_ item: NSMenuItem) { simulator?.choose(Simulator.Preset.allCases[item.tag]) }
+
+    private func addMenu() {
+        let bar = NSMenu()
+        func menu(_ title: String, _ items: [NSMenuItem]) {
+            let holder = NSMenuItem(), menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            holder.submenu = menu
+            bar.addItem(holder)
+        }
+        func item(_ title: String, _ action: Selector, _ key: String, mine: Bool = true, tag: Int = 0, option: Bool = false) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            if mine { item.target = self }
+            if option { item.keyEquivalentModifierMask = [.command, .option] }
+            item.tag = tag
+            return item
+        }
+        menu("Duo Preview", [
+            item("Hide Duo Preview", #selector(NSApplication.hide(_:)), "h", mine: false),
+            .separator(),
+            item("Quit Duo Preview", #selector(NSApplication.terminate(_:)), "q", mine: false),
+        ])
+        menu("File", [
+            item("Open Location…", #selector(focusAddress), "l"),
+            item("Open Demo Page", #selector(demo), "d"),
+            item("Save Screenshot", #selector(screenshot), "s"),
+            .separator(),
+            item("Close", #selector(NSWindow.performClose(_:)), "w", mine: false),
+        ])
+        menu("Edit", [
+            item("Undo", Selector(("undo:")), "z", mine: false),
+            item("Redo", Selector(("redo:")), "Z", mine: false),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x", mine: false),
+            item("Copy", #selector(NSText.copy(_:)), "c", mine: false),
+            item("Paste", #selector(NSText.paste(_:)), "v", mine: false),
+            item("Select All", #selector(NSText.selectAll(_:)), "a", mine: false),
+        ])
+        menu("Page", [
+            item("Reload", #selector(reload), "r"),
+            item("Back", #selector(goBack), "["),
+            item("Forward", #selector(goForward), "]"),
+        ])
+        menu("Phone", [
+            item("Closed", #selector(pose), "1", tag: 0),
+            item("Book", #selector(pose), "2", tag: 1),
+            item("Open", #selector(pose), "3", tag: 2),
+            item("Split", #selector(pose), "4", tag: 3),
+            .separator(),
+            item("Rotate", #selector(rotate), "r", option: true),
+            item("Face Front", #selector(faceFront), "0"),
+        ])
+        NSApplication.shared.mainMenu = bar
+    }
+}

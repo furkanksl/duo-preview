@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf4e7">
+  <title>Posta · New postcard</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 500 15px "DM Sans", "Avenir Next", sans-serif;
+      color: #193b46;
+      background: #faf4e7;
+      --ink: #193b46;
+      --muted: #62685e;
+      --paper: #faf4e7;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    .masthead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      max-width: 1050px;
+      margin: 0 auto;
+      padding: 15px clamp(18px, 4vw, 36px) 13px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 22px;
+      font-weight: 750;
+      letter-spacing: -.065em;
+    }
+    .brand svg { width: 27px; height: 27px; }
+    .mast-label { color: var(--muted); font-size: 12px; font-weight: 600; }
+    main {
+      display: grid;
+      max-width: 1050px;
+      margin: 0 auto;
+      padding: 0 clamp(18px, 4vw, 36px) 24px;
+    }
+    .art {
+      position: relative;
+      height: clamp(170px, 53vw, 235px);
+      margin: 0;
+      overflow: hidden;
+      border-radius: 11px;
+      isolation: isolate;
+      box-shadow: 0 3px 12px #273b4720;
+      background: #649eac;
+    }
+    .art > svg { width: 100%; height: 100%; display: block; }
+    .art figcaption {
+      position: absolute;
+      top: 15px;
+      left: 19px;
+      color: #fff2ca;
+      text-shadow: 0 1px 8px #24506c7a;
+      font: italic 700 clamp(32px, 10vw, 46px)/1 "Instrument Serif", Georgia, serif;
+      letter-spacing: -.075em;
+    }
+    .compose { min-width: 0; margin-top: 17px; }
+    h1 {
+      margin: 0 0 13px;
+      color: var(--ink);
+      font: 600 clamp(31px, 7.3vw, 42px)/1.04 "Baskervville", Georgia, serif;
+      letter-spacing: -.065em;
+    }
+    label { display: block; margin: 0 0 11px; }
+    .field-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      padding-inline: 1px;
+      margin-bottom: 4px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    output { color: var(--muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 73px;
+      margin: 0;
+      padding: 9px 10px;
+      resize: vertical;
+      border: 1px solid #cacbc0;
+      border-radius: 7px;
+      background: #fffcf4;
+      color: var(--ink);
+      font: 500 16px/1.35 "DM Sans", "Avenir Next", sans-serif;
+    }
+    textarea::placeholder { color: #777c72; }
+    textarea:focus-visible, button:focus-visible { outline: 2px solid #257594; outline-offset: 2px; }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 13px;
+      width: 100%;
+      min-height: 40px;
+      padding: 0 13px;
+      border: 0;
+      border-radius: 7px;
+      color: #fcf8ee;
+      background: #194956;
+      cursor: pointer;
+      font: 700 13px "DM Sans", "Avenir Next", sans-serif;
+    }
+    button:hover { background: #124050; }
+    button:active { background: #0f343e; }
+    button svg { flex: none; }
+    .postage {
+      min-height: 101px;
+      padding: 14px 16px;
+      margin: 0 0 12px;
+      border: 1px dashed #d2937b;
+      border-radius: 7px;
+      background: #fffaf0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font: italic 500 19px/1.35 "Instrument Serif", Georgia, serif;
+    }
+    @media (min-width: 620px) {
+      .masthead { padding-top: 19px; padding-bottom: 18px; }
+      main { grid-template-columns: minmax(0, 1.16fr) minmax(0, .84fr); align-items: center; gap: clamp(20px, 4vw, 45px); }
+      .art { height: clamp(195px, 38vw, 345px); }
+      .compose { margin-top: 0; }
+      textarea { min-height: 90px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#d45231"/><path d="m5 15 21-9-8 21-3-9-10-3Z" fill="white"/><path d="M25 7 15 18" stroke="#d45231" stroke-width="1.5"/></svg>
+      Posta
+    </div>
+    <span class="mast-label">New postcard</span>
+  </header>
+  <main>
+    <figure class="art">
+      <svg viewBox="0 0 500 350" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Illustrated Istanbul postcard with a ferry crossing the Bosphorus at sunset">
+    <defs>
+      <linearGradient id="dp-sky" x2="0" y2="1"><stop stop-color="#236f9a"/><stop offset=".38" stop-color="#8dc0cb"/><stop offset=".76" stop-color="#ffca87"/><stop offset="1" stop-color="#eb8454"/></linearGradient>
+      <linearGradient id="dp-water" x2="0" y2="1"><stop stop-color="#2a929b"/><stop offset="1" stop-color="#0b4a68"/></linearGradient>
+      <pattern id="dp-houses" width="52" height="31" patternUnits="userSpaceOnUse"><path fill="#e0aa7e" d="M0 0h52v31H0z"/><path fill="#d56741" d="M0 15 8 8l9 7 12-9 8 8 6-7 9 7z"/><path fill="#ffd29a" d="M0 15h17v16H0zm37 0h15v16H37z"/><path stroke="#4d696d" stroke-width="3" stroke-dasharray="3 4" d="M2 20h49M2 26h49"/></pattern>
+      <g id="dp-tower"><path d="M-3 0 -2-51 0-74 2-51 3 0Z"/><path d="M-4-42H4M-4-34H4" stroke="#193d51" stroke-width="2"/></g>
+      <g id="dp-bird"><path d="M0 1q8-1 12 5 3-8 12-9-8 4-11 12Q8 3 0 1" fill="#12394f"/></g>
+      <filter id="dp-paper" x="0" y="0" width="100%" height="100%"><feTurbulence baseFrequency=".66" numOctaves="2" stitchTiles="stitch"/></filter>
+    </defs>
+    <path fill="url(#dp-sky)" d="M0 0h500v350H0z"/>
+    <circle cx="342" cy="169" r="53" fill="#ffdf94"/>
+    <path d="M0 127q70-13 90-1l75 2-165 7zm360 13 97-6 43 1v8zM95 168l72-8 52 3-90 7z" fill="#ffdfa4" opacity=".62"/>
+    <use href="#dp-bird" transform="translate(52 97) rotate(-9)"/><use href="#dp-bird" transform="translate(86 78) scale(.66)"/><use href="#dp-bird" transform="translate(403 95) rotate(18) scale(.9)"/>
+    <path d="M0 170q75 14 132 10t116 6q62 0 111-14t141-10v94H0Z" fill="#9b7977"/>
+    <path d="M0 199q112-30 210 0l67 5q89-21 114-13l109-25v82H0Z" fill="#536379"/>
+    <path d="M0 179 73 191 152 204 270 216 361 208 500 184V243H0Z" fill="url(#dp-houses)"/>
+    <g fill="#193d51">
+      <use href="#dp-tower" x="66" y="202"/><use href="#dp-tower" x="78" y="210"/><use href="#dp-tower" x="165" y="213"/><use href="#dp-tower" x="179" y="206"/>
+      <path d="M56 221v-18h16q0-14 17-14-1-12 11-14 3-15 21-19l2-10 2 10q17 3 21 20 10 0 10 13 16 0 16 15h15v20Z"/>
+      <path d="M361 214h13v-11q18-18 37 1v9h26v20h-76z"/>
+      <use href="#dp-tower" x="419" y="213" transform="translate(84 43) scale(.8)"/>
+    </g>
+    <path fill="url(#dp-houses)" d="M0 196 75 221 111 208 190 226 217 216 274 230 350 218 457 212 500 206v41H0z"/>
+    <path d="M0 239h500v111H0z" fill="url(#dp-water)"/>
+    <path d="M301 242h85l-40 4 20 3-57 1 35-5zm13 17 70-1-55 5 31 2-60 1zm-21 18 64-3-39 6 17 4zm-17 18h53l-47 3 35 5z" fill="#ffd592" opacity=".88"/>
+    <path stroke="#7bc9cb" stroke-width="2.2" d="M1 260h67m16-9h57M2 316h120m171 7h46m85-52h71m-74 24h28m-282 42h116M300 312h92m-333-16h17M34 280h84m334 49h48"/>
+    <g transform="translate(128 248) rotate(-3 82 28)">
+      <path d="M9 31h167l-19 19H27Z" fill="#0c3146"/>
+      <path d="M12 25h148v13H12zm18-14h105v14H30z" fill="#fff5db"/>
+      <path d="M19 32h137m-119-14h95" stroke="#284757" stroke-width="6" stroke-dasharray="6 4"/>
+      <path d="M25 11h116M8 25h160" stroke="#e96c3e" stroke-width="3"/>
+      <path d="M41 9v-26m85 26v-29" stroke="#132b3e" stroke-width="2"/>
+      <path d="M42-17v10L26-12Z" fill="#e3522a"/>
+      <path d="M70 9 66-8h16l4 17z" fill="#eeaf3a"/><path d="m66-7 16 .1" stroke="#112b3c" stroke-width="6"/>
+    </g>
+    <path d="M32 299q93 0 158-3l106-1-18 4-140 4zm25 14 110-4-46 4Z" fill="#cae5db"/>
+    <path d="M0 241h12V184q6-66 13 0v69q7-73 13-11v21L0 289zm500-9-31 37-11-5-39 36-23-3-37 53h141z" fill="#0d3447"/>
+    <path d="M431 316q-30-71 0-101 18 18 5 93 6-143 20-146 10 34-5 135 17-124 35-117 17 62-18 136z" fill="#153f42"/>
+    <path d="M406 326q6-38 16 0 12-64 23-7 19-93 29-36l26-38v105H352z" fill="#0b2b36"/>
+    <g fill="#f57243"><circle cx="434" cy="321" r="5"/><circle cx="449" cy="304" r="4"/><circle cx="464" cy="314" r="7"/><circle cx="473" cy="300" r="4"/><circle cx="397" cy="337" r="5"/></g>
+    <path fill="#fff" opacity=".14" filter="url(#dp-paper)" d="M0 0h500v350H0z"/>
+  </svg>
+      <figcaption>İstanbul</figcaption>
+    </figure>
+    <section class="compose">
+      <h1 id="heading">Write a postcard</h1>
+      <form id="postcard">
+        <label for="message">
+          <span class="field-label">Message <output id="count" for="message">0 / 80</output></span>
+          <textarea id="message" name="message" maxlength="80" rows="2" placeholder="Wish you were here…" autocomplete="off"></textarea>
+        </label>
+        <button type="submit">Preview card <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></button>
+      </form>
+      <div id="preview" hidden>
+        <p id="written-message" class="postage"></p>
+        <button type="button" id="edit">Edit message <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 1-5 8-8 4 4-8 8z"/></svg></button>
+      </div>
+    </section>
+  </main>
+  <script>
+    const message = document.getElementById('message');
+    const count = document.getElementById('count');
+    const form = document.getElementById('postcard');
+    const preview = document.getElementById('preview');
+    const heading = document.getElementById('heading');
+    const edit = document.getElementById('edit');
+
+    message.addEventListener('input', () => { count.value = `${message.value.length} / 80`; });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      document.getElementById('written-message').textContent = message.value.trim() || message.placeholder;
+      heading.textContent = 'Your postcard';
+      form.hidden = true;
+      preview.hidden = false;
+      edit.focus();
+    });
+    edit.addEventListener('click', () => {
+      heading.textContent = 'Write a postcard';
+      preview.hidden = true;
+      form.hidden = false;
+      message.focus();
+    });
+  </script>
+</body>
+</html>

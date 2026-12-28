@@ -1,0 +1,259 @@
+import WebKit
+
+/// JavaScript that makes a page behave as if it were in Safari on the phone.
+@MainActor
+enum SiteBridge {
+    /// Runs apart from the page's own scripts, so neither can disturb the other.
+    static let world = WKContentWorld.world(name: "DuoWebsite")
+    static let message = "duo"
+
+    /// In the page's world: the parts of the environment a site can read.
+    static let environment = """
+    (() => {
+      const define = (target, name, get) => {
+        try { Object.defineProperty(target, name, {configurable: true, enumerable: true, get}); } catch {}
+      };
+      define(Navigator.prototype, 'maxTouchPoints', () => 5);
+      define(Navigator.prototype, 'platform', () => 'iPhone');
+
+      const host = {width: 0, height: 0, landscape: false, keyboard: null, pan: 0};
+      for (const [name, key] of [['width', 'width'], ['height', 'height'], ['availWidth', 'width'], ['availHeight', 'height']]) {
+        const real = Object.getOwnPropertyDescriptor(Screen.prototype, name)?.get;
+        define(Screen.prototype, name, function () { return host[key] || real?.call(this); });
+      }
+      const viewport = window.visualViewport;
+      if (viewport) {
+        const real = name => Object.getOwnPropertyDescriptor(VisualViewport.prototype, name).get.bind(viewport);
+        const height = real('height'), offsetTop = real('offsetTop'), pageTop = real('pageTop');
+        define(viewport, 'height', () => host.keyboard === null ? height() : Math.min(height(), host.keyboard));
+        define(viewport, 'offsetTop', () => offsetTop() + host.pan);
+        define(viewport, 'pageTop', () => pageTop() + host.pan);
+      }
+
+      class Touch {
+        constructor(init) { Object.assign(this, {identifier: 0, radiusX: 12, radiusY: 12, rotationAngle: 0, force: 1}, init); }
+      }
+      class TouchEvent extends UIEvent {
+        constructor(type, init = {}) {
+          super(type, init);
+          for (const key of ['touches', 'targetTouches', 'changedTouches']) this[key] = init[key] ?? [];
+          this.altKey = this.ctrlKey = this.metaKey = this.shiftKey = false;
+        }
+      }
+      const list = touches => Object.assign(touches, {item: index => touches[index] ?? null});
+      if (!('ontouchstart' in window)) {
+        window.Touch = Touch;
+        window.TouchEvent = TouchEvent;
+        for (const target of [window, Document.prototype, HTMLElement.prototype]) {
+          for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+            const handlers = new WeakMap();
+            Object.defineProperty(target, 'on' + type, {
+              configurable: true,
+              enumerable: true,
+              get() { return handlers.get(this ?? window) ?? null; },
+              set(handler) {
+                const self = this ?? window;
+                const old = handlers.get(self);
+                if (old) self.removeEventListener(type, old);
+                handlers.set(self, handler);
+                if (typeof handler === 'function') self.addEventListener(type, handler);
+              }
+            });
+          }
+        }
+      }
+
+      let target = null;
+      Object.defineProperty(window, '__duo', {value: {
+        configure(next) {
+          const before = JSON.stringify(host);
+          Object.assign(host, next);
+          if (JSON.stringify(host) === before) return;
+          viewport?.dispatchEvent(new Event('resize'));
+          viewport?.dispatchEvent(new Event('scroll'));
+        },
+        // Returns 'drag' when the page wants the finger's movement itself.
+        touch(phase, x, y) {
+          if (phase === 'start') target = document.elementFromPoint(x, y);
+          if (!target) return '';
+          const point = new window.Touch({target, clientX: x, clientY: y, pageX: x + scrollX, pageY: y + scrollY, screenX: x, screenY: y});
+          const live = phase === 'end' || phase === 'cancel' ? [] : [point];
+          const allowed = target.dispatchEvent(new window.TouchEvent('touch' + phase, {
+            bubbles: true, composed: true, cancelable: true, view: window,
+            touches: list([...live]), targetTouches: list([...live]), changedTouches: list([point])
+          }));
+          if (!allowed) return 'drag';
+          if (phase !== 'start') return '';
+          for (let node = target; node instanceof Element; node = node.parentElement ?? node.getRootNode().host) {
+            if (node.matches('input[type=range], select, [draggable=true]')) return 'drag';
+            if (getComputedStyle(node).touchAction === 'none') return 'drag';
+          }
+          return '';
+        }
+      }});
+    })();
+    """
+
+    static let source = """
+    (() => {
+      const post = body => window.webkit.messageHandlers.duo.postMessage(body);
+      const main = window === window.top;
+
+      function active() {
+        let element = document.activeElement;
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+        return element;
+      }
+      function editable(element) {
+        if (!element || element.disabled || element.readOnly) return false;
+        if (element.isContentEditable || element instanceof HTMLTextAreaElement) return true;
+        return element instanceof HTMLInputElement &&
+          ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(element.type);
+      }
+
+      const frame = Date.now().toString(36) + Math.random().toString(36);
+      let previous = null;
+      function report() {
+        const element = active();
+        const current = editable(element) && element.inputMode !== 'none' ? element : null;
+        if (current === previous) return;
+        previous = current;
+        const value = current?.value ?? current?.textContent ?? '';
+        const capital = current && !value && !['email', 'url', 'password', 'tel', 'number'].includes(current.type) &&
+          !['none', 'off'].includes(current.getAttribute('autocapitalize')) && !['email', 'url'].includes(current.inputMode);
+        post({
+          type: 'focus', focused: !!current, frame,
+          inputType: current?.type || (current ? 'text' : ''), inputMode: current?.inputMode || '',
+          returnKey: current?.enterKeyHint || '', search: current?.type === 'search', form: !!current?.form && current?.type !== 'textarea',
+          capital: !!capital
+        });
+      }
+      document.addEventListener('focusin', report, true);
+      document.addEventListener('focusout', () => setTimeout(report, 0), true);
+
+      const style = document.createElement('style');
+      style.textContent = '::-webkit-scrollbar { display: none !important } html { -webkit-tap-highlight-color: transparent }';
+      const install = () => document.documentElement?.append(style);
+      document.documentElement ? install() : addEventListener('DOMContentLoaded', install, {once: true});
+
+      let collapsed = false;
+      if (main) {
+        // Safari shrinks its bar when you read down the page and restores it when you head back up.
+        let last = 0, travel = 0;
+        document.addEventListener('scroll', event => {
+          if (event.target !== document) return;
+          const y = Math.max(0, scrollY), delta = y - last;
+          last = y;
+          travel = Math.sign(delta) === Math.sign(travel) ? travel + delta : delta;
+          const end = document.documentElement.scrollHeight - innerHeight;
+          const next = y < 8 ? false : travel > 36 && y > 60 ? true : travel < -36 && y < end - 60 ? false : collapsed;
+          if (next !== collapsed) { collapsed = next; post({type: 'scroll', collapsed}); }
+        }, {capture: true, passive: true});
+        const meta = () => post({type: 'meta', viewport: document.querySelector('meta[name=viewport]')?.content ?? null});
+        document.readyState === 'loading' ? addEventListener('DOMContentLoaded', meta, {once: true}) : meta();
+      }
+
+      const interactive = 'a[href], button, input:not([type=hidden]), select, textarea, summary, label[for], [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable=true]';
+      function path(element) {
+        if (element.id && document.querySelectorAll('#' + CSS.escape(element.id)).length === 1) return '#' + CSS.escape(element.id);
+        const parts = [];
+        for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+          if (node.id && document.querySelectorAll('#' + CSS.escape(node.id)).length === 1) { parts.unshift('#' + CSS.escape(node.id)); break; }
+          const same = [...(node.parentElement?.children ?? [])].filter(other => other.tagName === node.tagName);
+          parts.unshift(node.tagName.toLowerCase() + (same.length > 1 ? `:nth-of-type(${same.indexOf(node) + 1})` : ''));
+        }
+        return parts.join(' > ');
+      }
+      function find(selector) {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error('No element matches ' + selector);
+        return element;
+      }
+      const name = element => (element.getAttribute('aria-label') || element.labels?.[0]?.innerText || element.innerText ||
+        element.placeholder || element.title || element.alt || element.value || '').trim().replace(/\\s+/g, ' ').slice(0, 90);
+
+      globalThis.duoSite = {
+        report,
+        setCollapsed(value) { collapsed = value; },
+        // Scrolls a match into view and returns the point a finger would press.
+        locate(selector, visible) {
+          const element = find(selector);
+          let box = element.getBoundingClientRect();
+          if (box.top < 0 || box.left < 0 || box.bottom > visible || box.right > innerWidth) {
+            element.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+            // Centred in the whole viewport may still be behind the keyboard.
+            scrollBy({top: (visible - innerHeight) / -2, behavior: 'instant'});
+            box = element.getBoundingClientRect();
+          }
+          if (!box.width || !box.height) throw new Error(selector + ' is not visible.');
+          const x = Math.min(innerWidth - 1, Math.max(0, box.left + box.width / 2));
+          const y = Math.max(0, box.top + box.height / 2);
+          const top = document.elementFromPoint(x, y);
+          return {x, y, covered: !!top && !element.contains(top) && !top.contains(element) ? path(top) : null};
+        },
+        focus(selector) {
+          const element = find(selector);
+          element.focus();
+          if (element !== active()) throw new Error('The element cannot receive focus.');
+          report();
+        },
+        inspect() {
+          const elements = [...document.querySelectorAll(interactive)].flatMap(element => {
+            const box = element.getBoundingClientRect();
+            if (!box.width || !box.height || getComputedStyle(element).visibility === 'hidden') return [];
+            const entry = {selector: path(element), role: element.getAttribute('role') || element.tagName.toLowerCase(), name: name(element),
+              x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height),
+              visible: box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth};
+            if (element.type) entry.type = element.type;
+            if (element.value && element.type !== 'password' && 'value' in element) entry.value = String(element.value).slice(0, 200);
+            if (element.disabled) entry.disabled = true;
+            if (element === active()) entry.focused = true;
+            return [entry];
+          });
+          const root = document.documentElement;
+          return {title: document.title, scroll: {x: scrollX, y: scrollY, width: root.scrollWidth, height: root.scrollHeight},
+            overflowsHorizontally: root.scrollWidth > innerWidth, elements};
+        },
+        // Distance the page must rise for the focused field to clear the keyboard.
+        reveal(visible) {
+          const element = active();
+          if (!editable(element)) return 0;
+          let box = element.getBoundingClientRect();
+          const wanted = Math.min(box.bottom + 14, box.top + visible - 14);
+          if (wanted <= visible && box.top >= 0) return 0;
+          scrollBy({top: box.top < 0 ? box.top - 14 : wanted - visible, behavior: 'instant'});
+          box = element.getBoundingClientRect();
+          return Math.max(0, Math.min(box.bottom + 14, box.top + visible - 14) - visible);
+        },
+        dismiss() { active()?.blur(); report(); },
+        step(direction) {
+          const fields = [...document.querySelectorAll('input, textarea, select, [contenteditable=true]')]
+            .filter(element => (editable(element) || element.matches('select')) && element.getClientRects().length);
+          const next = fields[fields.indexOf(active()) + direction];
+          if (next) { next.focus(); report(); }
+        },
+        key(key, isText) {
+          const element = active();
+          if (!editable(element)) throw new Error('Focus a text field before typing.');
+          const press = (name, action) => {
+            const options = {key: name, bubbles: true, composed: true, cancelable: true};
+            if (element.dispatchEvent(new KeyboardEvent('keydown', options))) action();
+            element.dispatchEvent(new KeyboardEvent('keyup', options));
+          };
+          const insert = text => {
+            if (!document.execCommand('insertText', false, text)) throw new Error('This field did not accept text.');
+          };
+          if (isText && key.length > 1) { insert(key); return; }
+          if (key === 'Backspace') press(key, () => document.execCommand('delete'));
+          else if (key === 'Enter') press(key, () => {
+            if (element.isContentEditable || element instanceof HTMLTextAreaElement) document.execCommand('insertLineBreak');
+            else if (element.form) {
+              element.form.requestSubmit(element.form.querySelector('button[type=submit], input[type=submit], button:not([type])') || undefined);
+            }
+          });
+          else press(key, () => insert(key));
+        }
+      };
+    })();
+    """
+}
