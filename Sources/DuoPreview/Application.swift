@@ -15,14 +15,15 @@ struct Application {
 }
 
 @MainActor
-private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var simulator: Simulator?
     private var toolbar: BrowserToolbar?
     private var listener: Listener?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
-            let simulator = try Simulator(assets: Assets.locate())
+            let simulator = try Simulator(assets: Assets.locate(),
+                                          model: UserDefaults.standard.string(forKey: "device").flatMap(Model.init) ?? .duo)
             self.simulator = simulator
             toolbar = BrowserToolbar(simulator)
             overlay(OverlayView(rootView: ControlBar(simulator: simulator)), bottom: 24)
@@ -94,6 +95,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     @objc private func faceFront() { simulator?.look(yaw: 0, pitch: 0) }
     @objc private func pose(_ item: NSMenuItem) { simulator?.choose(Simulator.Preset.allCases[item.tag]) }
 
+    @objc private func device(_ item: NSMenuItem) { simulator?.pick(Model.allCases[item.tag]) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let simulator else { return true }
+        if item.action == #selector(device) { item.state = simulator.model == Model.allCases[item.tag] ? .on : .off }
+        return item.action != #selector(pose) || simulator.model.folds
+    }
+
     private func addMenu() {
         let bar = NSMenu()
         func menu(_ title: String, _ items: [NSMenuItem]) {
@@ -144,6 +153,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             item("Previous Tab", #selector(previousTab), "[", shift: true),
         ])
         menu("Phone", [
+            item("iPhone Duo", #selector(device), "1", tag: 0, option: true),
+            item("iPhone 13", #selector(device), "2", tag: 1, option: true),
+            .separator(),
             item("Closed", #selector(pose), "1", tag: 0),
             item("Book", #selector(pose), "2", tag: 1),
             item("Open", #selector(pose), "3", tag: 2),

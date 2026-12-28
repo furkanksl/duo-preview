@@ -1,7 +1,7 @@
 import AppKit
 import SceneKit
 
-/// Apple's iPhone Duo model, rigged to fold.
+/// Apple's model of a phone. The iPhone Duo is rigged to fold; the iPhone 13 is one solid piece.
 ///
 /// Units are centimetres with the hinge at the origin. The camera half stays put, the cover half
 /// turns about the hinge axis, and the inner glass bends through a short strip between them.
@@ -28,7 +28,16 @@ final class DeviceScene {
         static let spine = "MvKPXGSdYDVvSpk"
         /// An invisible proxy as large as the whole phone.
         static let phantom = "lJPfQMFXvvcmdtA"
+        static let phantom13 = "jaPSbrJHwvorebv"
+        static let screen13 = "ioDBzfzIIunfwUe"
     }
+
+    /// Space the iPhone 13 takes up, facing the viewer. The cameras stand out at the back.
+    private static let body13 = (halfWidth: 3.62 as CGFloat, height: 14.6 as CGFloat, back: -0.572 as CGFloat, front: 0.465 as CGFloat)
+    private static let screenWidth13: CGFloat = 6.452
+    /// The iPhone 13's display, measured from its mesh.
+    private var mainGlass = CGRect.zero
+    private var mainZ: CGFloat = 0
 
     struct Pose: Equatable {
         /// 0 is closed, 180 is flat open.
@@ -51,18 +60,20 @@ final class DeviceScene {
     private let body = SCNNode()
     private let hinge = SCNNode()
     private var flexibleMaterials: [SCNMaterial] = []
-    private let innerMaterial = SCNMaterial()
-    private let coverMaterial = SCNMaterial()
+    private let screens: [Display: SCNMaterial]
+    let model: Model
     private(set) var pose = Pose()
     /// Edge of each display, from the mesh itself, in 0...1 from its top left.
     private(set) var outlines: [Display: [CGPoint]] = [:]
 
-    init(model url: URL) throws {
+    init(_ model: Model, file url: URL) throws {
+        self.model = model
+        screens = Dictionary(uniqueKeysWithValues: (model.folds ? [.cover, .inner] : [Display.main]).map { ($0, SCNMaterial()) })
         let source: SCNScene
         do {
             source = try SCNScene(url: url)
         } catch {
-            throw PreviewError("The iPhone Duo model is missing. Run python3 scripts/prepare-model.py and rebuild.")
+            throw PreviewError("The \(model.title) model is missing. Run python3 scripts/prepare-model.py and rebuild.")
         }
         scene.rootNode.addChildNode(orbit)
         orbit.addChildNode(roll)
@@ -71,7 +82,17 @@ final class DeviceScene {
         body.addChildNode(hinge)
         hinge.position = SCNVector3(0, 0, Self.hingeZ)
 
-        try mount(source)
+        for material in screens.values {
+            material.lightingModel = .constant
+            material.diffuse.contents = NSColor.black
+            material.diffuse.wrapS = .clamp
+            material.diffuse.wrapT = .clamp
+            material.diffuse.maxAnisotropy = 8
+            material.shaderModifiers = [.surface: Self.screenShader]
+            material.setValue(NSNumber(value: Float(0)), forKey: "glow")
+            material.setValue(NSNumber(value: Float(0)), forKey: "fold")
+        }
+        if model.folds { try mount(source) } else { try mountSolid(source) }
         light()
 
         let lens = SCNCamera()
@@ -86,6 +107,38 @@ final class DeviceScene {
     }
 
     // MARK: Building
+
+    private func mountSolid(_ source: SCNScene) throws {
+        guard let screen = source.rootNode.childNode(withName: Part.screen13, recursively: true), screen.geometry != nil else {
+            throw PreviewError("The \(model.title) model has no display.")
+        }
+        func bounds(_ node: SCNNode, _ matrix: SCNMatrix4) -> (SCNVector3, SCNVector3) {
+            let holder = SCNNode(), copy = SCNNode(geometry: node.geometry)
+            copy.transform = matrix
+            holder.addChildNode(copy)
+            return holder.boundingBox
+        }
+        let raw = bounds(screen, screen.worldTransform)
+        let scale = Self.screenWidth13 / (raw.1.x - raw.0.x)
+        // Apple's faces away.
+        let toBody = SCNMatrix4Mult(SCNMatrix4Translate(SCNMatrix4MakeScale(scale, scale, scale), 0, 0.02, 0), SCNMatrix4MakeRotation(.pi, 0, 1, 0))
+        let (low, high) = bounds(screen, SCNMatrix4Mult(screen.worldTransform, toBody))
+        mainGlass = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+        mainZ = high.z
+        source.rootNode.enumerateHierarchy { node, _ in
+            guard let geometry = node.geometry, node.name != Part.phantom13 else { return }
+            let matrix = SCNMatrix4Mult(node.worldTransform, toBody)
+            guard node === screen else {
+                let copy = SCNNode(geometry: geometry)
+                copy.transform = matrix
+                return body.addChildNode(copy)
+            }
+            let glass = Self.bake(geometry, matrix, flat: 1, glass: mainGlass)
+            if let uv = glass.sources(for: .texcoord).first { outlines[.main] = Self.notched(uv) }
+            glass.materials = [screens[.main]!]
+            body.addChildNode(SCNNode(geometry: glass))
+        }
+    }
 
     private func mount(_ source: SCNScene) throws {
         // Bake every mesh into body space, so the fold only ever deals with one coordinate system.
@@ -114,7 +167,8 @@ final class DeviceScene {
             let flexible = Part.flexible.contains(name)
             let copy: SCNNode
             if flexible || name == Part.coverScreen {
-                copy = SCNNode(geometry: Self.bake(node.geometry!, matrix, flat: name == Part.innerScreen ? 1 : name == Part.coverScreen ? -1 : 0))
+                copy = SCNNode(geometry: Self.bake(node.geometry!, matrix, flat: name == Part.innerScreen ? 1 : name == Part.coverScreen ? -1 : 0,
+                                                    glass: name == Part.innerScreen ? Self.innerGlass : Self.coverGlass))
                 copy.geometry?.materials = node.geometry!.materials
             } else {
                 copy = SCNNode(geometry: node.geometry)
@@ -124,16 +178,7 @@ final class DeviceScene {
                 found += 1
                 let display: Display = name == Part.innerScreen ? .inner : .cover
                 if let uv = copy.geometry?.sources(for: .texcoord).first { outlines[display] = Self.hull(uv) }
-                let material = name == Part.innerScreen ? innerMaterial : coverMaterial
-                material.lightingModel = .constant
-                material.diffuse.contents = NSColor.black
-                material.diffuse.wrapS = .clamp
-                material.diffuse.wrapT = .clamp
-                material.diffuse.maxAnisotropy = 8
-                material.shaderModifiers = [.surface: Self.screenShader]
-                material.setValue(NSNumber(value: Float(0)), forKey: "glow")
-                material.setValue(NSNumber(value: Float(0)), forKey: "fold")
-                copy.geometry?.materials = [material]
+                copy.geometry?.materials = [screens[display]!]
             }
             if name == Part.spine {
                 // Apple's opacity map hides the spine once the phone bends, leaving a gap you can see through.
@@ -168,7 +213,7 @@ final class DeviceScene {
 
     /// Transforms a mesh's vertices. `flat` marks a display and which way it faces; displays get their own
     /// texture coordinates, covering the glass from its top left.
-    private static func bake(_ geometry: SCNGeometry, _ matrix: SCNMatrix4, flat: CGFloat) -> SCNGeometry {
+    private static func bake(_ geometry: SCNGeometry, _ matrix: SCNMatrix4, flat: CGFloat, glass: CGRect) -> SCNGeometry {
         func read(_ source: SCNGeometrySource) -> [SIMD3<Double>] {
             source.data.withUnsafeBytes { bytes in
                 (0..<source.vectorCount).map { index in
@@ -203,7 +248,6 @@ final class DeviceScene {
             }))
         }
         if flat != 0 {
-            let glass = flat > 0 ? innerGlass : coverGlass
             sources.append(SCNGeometrySource(textureCoordinates: vertices.map {
                 let u = ($0.x - glass.minX) / glass.width
                 return CGPoint(x: flat > 0 ? u : 1 - u, y: 1 - ($0.y - glass.minY) / glass.height)
@@ -214,9 +258,8 @@ final class DeviceScene {
         return SCNGeometry(sources: sources, elements: geometry.elements)
     }
 
-    /// Convex hull of a display's texture coordinates, which is exactly its rounded outline.
-    private static func hull(_ source: SCNGeometrySource) -> [CGPoint] {
-        let points: [CGPoint] = source.data.withUnsafeBytes { bytes in
+    private static func points(_ source: SCNGeometrySource) -> [CGPoint] {
+        source.data.withUnsafeBytes { bytes in
             (0..<source.vectorCount).map { index in
                 let at = source.dataOffset + index * source.dataStride, size = source.bytesPerComponent
                 func read(_ offset: Int) -> CGFloat {
@@ -226,6 +269,20 @@ final class DeviceScene {
                 return CGPoint(x: read(at), y: read(at + size))
             }
         }.sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+    }
+
+    /// The rounded outline with the notch cut out of its top edge.
+    private static func notched(_ source: SCNGeometrySource) -> [CGPoint] {
+        func inNotch(_ p: CGPoint) -> Bool { p.y < 0.045 && abs(p.x - 0.5) < 0.23 }
+        // The hull runs along the top from left to right, as the notch's own points do once sorted.
+        let edge = hull(source).filter { !inNotch($0) }
+        let split = edge.firstIndex { $0.x > 0.5 } ?? edge.endIndex
+        return edge[..<split] + points(source).filter(inNotch) + edge[split...]
+    }
+
+    /// Convex hull of a display's texture coordinates, which is exactly its rounded outline.
+    private static func hull(_ source: SCNGeometrySource) -> [CGPoint] {
+        let points = points(source)
         func half(_ points: [CGPoint]) -> [CGPoint] {
             var chain: [CGPoint] = []
             for p in points {
@@ -321,7 +378,7 @@ final class DeviceScene {
     // MARK: Posing
 
     /// 0 when flat open, pi when closed.
-    private var bend: CGFloat { (180 - pose.angle) * .pi / 180 }
+    private var bend: CGFloat { model.folds ? (180 - pose.angle) * .pi / 180 : 0 }
 
     func apply(_ next: Pose) {
         pose = next
@@ -329,7 +386,7 @@ final class DeviceScene {
         SCNTransaction.disableActions = true
         hinge.eulerAngles.y = bend
         for material in flexibleMaterials { material.setValue(NSNumber(value: Float(bend)), forKey: "foldAngle") }
-        innerMaterial.setValue(NSNumber(value: Float(sin(min(bend, .pi / 2)))), forKey: "fold")
+        screens[.inner]?.setValue(NSNumber(value: Float(sin(min(bend, .pi / 2)))), forKey: "fold")
         // Share the bend between both halves, like holding a book, and settle square at either end.
         lean.eulerAngles.y = -0.5 * sin(bend)
         roll.eulerAngles.z = -.pi / 2 * next.roll
@@ -339,11 +396,11 @@ final class DeviceScene {
     }
 
     /// Closed, the phone only fills the camera half's side of the hinge.
-    private var centre: CGFloat { (Self.bodyHalfWidth + min(0, -Self.bodyHalfWidth * cos(bend))) / 2 }
+    private var centre: CGFloat { !model.folds ? 0 : (Self.bodyHalfWidth + min(0, -Self.bodyHalfWidth * cos(bend))) / 2 }
 
     /// Face-on with nothing bent: the one case where a flat view can stand in for the glass.
     var isFlat: Bool {
-        (pose.angle == 0 || pose.angle == 180) && pose.yaw == 0 && pose.pitch == 0 && (pose.roll == 0 || pose.roll == 1)
+        (!model.folds || pose.angle == 0 || pose.angle == 180) && pose.yaw == 0 && pose.pitch == 0 && (pose.roll == 0 || pose.roll == 1)
     }
 
     /// Keeps the phone inside `area` of a view (origin bottom left), allowing for how perspective enlarges a raised half.
@@ -377,10 +434,12 @@ final class DeviceScene {
         let camera = other ?? self.camera
         guard view.width > 0, view.height > 0, area.width > 40, area.height > 40 else { return }
         var low = CGPoint(x: CGFloat.infinity, y: .infinity), high = CGPoint(x: -CGFloat.infinity, y: -.infinity)
-        for x in [-Self.bodyHalfWidth, 0, Self.bodyHalfWidth] {
-            for y in [-Self.bodyHeight / 2, Self.bodyHeight / 2] {
-                for z in [-0.55, 0.28] as [CGFloat] {
-                    let local = x < 0 ? turn(x, z) : (x, z)
+        let half = model.folds ? Self.bodyHalfWidth : Self.body13.halfWidth
+        let tall = model.folds ? Self.bodyHeight : Self.body13.height
+        for x in [-half, 0, half] {
+            for y in [-tall / 2, tall / 2] {
+                for z in model.folds ? [-0.55, 0.28] : [Self.body13.back, Self.body13.front] {
+                    let local = x < 0 && model.folds ? turn(x, z) : (x, z)
                     let p = body.convertPosition(SCNVector3(local.0, y, local.1), to: nil)
                     let depth = Self.eye / max(1, Self.eye - p.z)
                     low = CGPoint(x: min(low.x, p.x * depth), y: min(low.y, p.y * depth))
@@ -390,8 +449,8 @@ final class DeviceScene {
         }
         // Fit what is there, but don't let the closed phone balloon past the size it has when open.
         let t = pose.roll
-        let openWidth = Self.bodyHalfWidth * 2 * (1 - t) + Self.bodyHeight * t
-        let openHeight = Self.bodyHeight * (1 - t) + Self.bodyHalfWidth * 2 * t
+        let openWidth = half * 2 * (1 - t) + tall * t
+        let openHeight = tall * (1 - t) + half * 2 * t
         let fit = min(area.width / (high.x - low.x), area.height / (high.y - low.y))
         let scale = min(fit, 1.3 * min(area.width / openWidth, area.height / openHeight))
         SCNTransaction.begin()
@@ -411,16 +470,18 @@ final class DeviceScene {
     // MARK: Displays
 
     func show(_ texture: Any, on display: Display) {
-        (display == .inner ? innerMaterial : coverMaterial).diffuse.contents = texture
+        screens[display]?.diffuse.contents = texture
     }
 
     func setGlow(_ value: CGFloat, on display: Display) {
-        (display == .inner ? innerMaterial : coverMaterial).setValue(NSNumber(value: Float(value)), forKey: "glow")
+        screens[display]?.setValue(NSNumber(value: Float(value)), forKey: "glow")
     }
 
     /// Corner of a display in world space. `u` and `v` run 0...1 from its top left as you read it upright.
     func corner(_ display: Display, u: CGFloat, v: CGFloat) -> SCNVector3 {
         switch display {
+        case .main:
+            return body.convertPosition(SCNVector3(mainGlass.minX + u * mainGlass.width, mainGlass.maxY - v * mainGlass.height, mainZ), to: nil)
         case .inner:
             let glass = Self.innerGlass
             return body.convertPosition(SCNVector3(glass.minX + u * glass.width, glass.maxY - v * glass.height, Self.innerZ), to: nil)
@@ -444,7 +505,11 @@ final class DeviceScene {
             let x = a.x + t * (b.x - a.x), y = a.y + t * (b.y - a.y)
             guard t > 0, t < best?.depth ?? 1, xs.contains(x), (glass.minY...glass.maxY).contains(y) else { return }
             let u = (x - glass.minX) / glass.width
-            best = (t, display, display == .inner ? u : 1 - u, (glass.maxY - y) / glass.height)
+            best = (t, display, display == .cover ? 1 - u : u, (glass.maxY - y) / glass.height)
+        }
+        guard model.folds else {
+            test(body, mainZ, mainGlass, mainGlass.minX...mainGlass.maxX, front: 1, .main)
+            return best.map { ($0.display, $0.u, $0.v) }
         }
         let inner = Self.innerGlass, cover = Self.coverGlass
         test(body, Self.innerZ, inner, 0...inner.maxX, front: 1, .inner)

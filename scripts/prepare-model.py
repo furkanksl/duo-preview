@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare Apple's locally downloaded iPhone Duo model for the browser renderer."""
+"""Download Apple's iPhone Duo and iPhone 13 models and prepare them for the app."""
 
 # Uses the Landscape pose and Apple source identified in Doan Labs' MIT-licensed
 # scripts/prepare-model.py. See ../vendor/DUO-LICENSE.txt.
@@ -21,22 +21,28 @@ SOURCE_URL = (
     "9305e4b9-72d9-4c05-9381-b572adadd5e5/ar/"
     "iPhone_Duo_e-sim_Star-White_Variant.usdz"
 )
+IPHONE_13_CACHE = ROOT / ".references" / "iPhone_13_Starlight.usdz"
+IPHONE_13_URL = (
+    "https://www.apple.com/105/media/us/iphone-13/2021/"
+    "19e0ebb3-0e17-4765-95af-c82bc827e02f/quick-look/"
+    "iphone_13_starlight_5G_ios15.usdz"
+)
 MODEL_PRIM = "VozFyMVAwkoHjOE"
 REQUIRED_MESHES = ("UXtsBZYlaUvHoEh", "hhgAIoCGsHXeDPY")
 TEXTURE = re.compile(r"@[^@]*\.usdz\[([^\]]+)\]@")
 IMAGE_TYPES = {".avif", ".jpeg", ".jpg", ".png", ".webp"}
 
 
-def download_source():
-    if CACHE.is_file():
-        return CACHE
-    CACHE.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=CACHE.parent) as scratch:
-        download = Path(scratch) / CACHE.name
+def download(url, cache):
+    if cache.is_file():
+        return cache
+    cache.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache.parent) as scratch:
+        download = Path(scratch) / cache.name
         subprocess.run(
             [
                 "curl", "-L", "--fail", "--silent", "--show-error",
-                "--max-time", "90", "--output", str(download), SOURCE_URL,
+                "--max-time", "90", "--output", str(download), url,
             ],
             check=True,
         )
@@ -44,8 +50,8 @@ def download_source():
             members = archive.namelist()
             if not members or not members[0].endswith(".usdc"):
                 raise ValueError("The Apple download does not contain the expected USD stage.")
-        download.replace(CACHE)
-    return CACHE
+        download.replace(cache)
+    return cache
 
 
 def prepare(source, usdcat):
@@ -124,9 +130,12 @@ def main():
     if not usdcat:
         parser.exit(1, "Could not find usdcat. Install the macOS USD command line tools.\n")
     try:
-        prepare(args.source or download_source(), usdcat)
+        prepare(args.source or download(SOURCE_URL, CACHE), usdcat)
+        # Nothing to choose or flatten in this one, so the app reads Apple's file as it is.
+        shutil.copyfile(download(IPHONE_13_URL, IPHONE_13_CACHE), ASSETS / "iPhone_13.usdz")
+        print("Prepared the iPhone 13 model.")
     except (OSError, ValueError, KeyError, BadZipFile, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"Could not prepare the Apple iPhone Duo model: {error}\n")
+        parser.exit(1, f"Could not prepare Apple's models: {error}\n")
 
 
 if __name__ == "__main__":

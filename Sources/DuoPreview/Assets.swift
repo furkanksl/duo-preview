@@ -8,7 +8,9 @@ final class Assets: NSObject, WKURLSchemeHandler {
     static let demoURL = URL(string: demoAddress)!
 
     let root: URL
-    var model: URL { root.appendingPathComponent("model/local/iPhone_Duo_Render.usdc") }
+    func file(for model: Model) -> URL {
+        root.appendingPathComponent("model/local/" + (model == .duo ? "iPhone_Duo_Render.usdc" : "iPhone_13.usdz"))
+    }
 
     init(root: URL) { self.root = root }
 

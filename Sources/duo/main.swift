@@ -29,8 +29,9 @@ Touch
   dismiss-keyboard
 
 Phone
-  pose closed|book|open|split
-  fold <0-180>                     Hinge angle in degrees
+  device [duo|iphone-13]           Which phone; keeps the open tabs
+  pose closed|book|open|split      iPhone Duo only
+  fold <0-180>                     Hinge angle in degrees, iPhone Duo only
   rotate portrait|landscape
   look <yaw> <pitch>               Turn the phone; look 0 0 faces front
   toolbar expanded|minimised       Safari's bar, which sets svh or lvh

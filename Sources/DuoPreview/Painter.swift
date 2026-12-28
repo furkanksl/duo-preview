@@ -20,7 +20,11 @@ final class Painter {
     init(device: MTLDevice) { self.device = device }
 
     static func glassSize(_ display: Display) -> CGSize {
-        display == .cover ? CGSize(width: 466, height: 678) : CGSize(width: 951, height: 669)
+        switch display {
+        case .cover: CGSize(width: 466, height: 678)
+        case .inner: CGSize(width: 951, height: 669)
+        case .main: CGSize(width: 390, height: 844)
+        }
     }
 
     /// Stands in for the page while something covers it.

@@ -144,7 +144,7 @@ extension Simulator {
     func startRecording(to file: URL? = nil) throws {
         guard recorder == nil else { throw PreviewError("Already recording.") }
         guard let metal = stage.device else { throw PreviewError("This Mac has no Metal device to record with.") }
-        let file = file ?? Self.desktopFile("mp4")
+        let file = file ?? desktopFile("mp4")
         var folder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path, isDirectory: &folder), folder.boolValue else {
             throw PreviewError("The folder for the recording doesn't exist.")
@@ -202,9 +202,9 @@ extension Simulator {
         }
     }
 
-    static func desktopFile(_ type: String) -> URL {
+    func desktopFile(_ type: String) -> URL {
         let stamp = Date.now.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) at \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)",
                                                  timeZone: .current, calendar: .current))
-        return URL.desktopDirectory.appending(path: "iPhone Duo \(stamp).\(type)")
+        return URL.desktopDirectory.appending(path: "\(model.title) \(stamp).\(type)")
     }
 }

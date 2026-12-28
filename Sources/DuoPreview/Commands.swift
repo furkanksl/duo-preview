@@ -59,16 +59,27 @@ extension Simulator {
         case ("wait", 0): try await waitForPage()
         case ("wait", 1): try await wait(for: arguments[0])
 
-        case ("pose", 1):
+        case ("device", 0): return model.rawValue
+        case ("device", 1):
+            let names = ["iphone-duo": Model.duo, "iphone13": .iPhone13, "13": .iPhone13]
+            guard let next = Model(rawValue: arguments[0].lowercased()) ?? names[arguments[0].lowercased()] else {
+                throw PreviewError("Choose \(Model.allCases.map(\.rawValue).joined(separator: " or ")).")
+            }
+            try use(next)
+            try await waitForPose()
+            return try json(state())
+        case ("pose", 1), ("fold", 1):
+            guard model.folds else { throw PreviewError("The \(model.title) doesn't fold. Run duo device duo first.") }
+            if command == "fold" {
+                setAngle(try number(0, 0...180), live: false)
+                try await waitForPose()
+                return try json(state())
+            }
             let names = ["partial": Preset.book]
             guard let preset = Preset(rawValue: arguments[0]) ?? names[arguments[0]] else {
                 throw PreviewError("Choose closed, book, open or split.")
             }
             choose(preset)
-            try await waitForPose()
-            return try json(state())
-        case ("fold", 1):
-            setAngle(try number(0, 0...180), live: false)
             try await waitForPose()
             return try json(state())
         case ("rotate", 1):

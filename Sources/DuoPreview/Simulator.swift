@@ -28,7 +28,8 @@ final class Simulator: NSObject {
     private(set) var angle: CGFloat = 0
     private(set) var turned = false
     private(set) var split = false
-    private(set) var layout = ScreenLayout(display: .cover, landscape: false, split: false, minimised: false)
+    private(set) var model: Model
+    private(set) var layout: ScreenLayout
     private(set) var orbited = false
     private(set) var url = Assets.demoAddress
     private(set) var title = ""
@@ -50,7 +51,8 @@ final class Simulator: NSObject {
     var site: WKWebView { current.view! }
     @ObservationIgnored let phone: PhoneScreen
     @ObservationIgnored let stage: StageView
-    @ObservationIgnored let device: DeviceScene
+    @ObservationIgnored private(set) var device: DeviceScene
+    @ObservationIgnored private let assets: Assets
     @ObservationIgnored private let painter: Painter
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored var recorder: Recorder?
@@ -61,8 +63,8 @@ final class Simulator: NSObject {
     @ObservationIgnored private var roll = Spring(0)
     @ObservationIgnored private var yaw = Spring(0)
     @ObservationIgnored private var pitch = Spring(0)
-    @ObservationIgnored private var glow: [Display: Spring] = [.cover: Spring(1), .inner: Spring(0)]
-    @ObservationIgnored private(set) var display = Display.cover
+    @ObservationIgnored private var glow: [Display: Spring] = [:]
+    @ObservationIgnored private(set) var display: Display
     private var collapsed: Bool {
         get { current.collapsed }
         set {
@@ -80,7 +82,7 @@ final class Simulator: NSObject {
 
     @ObservationIgnored private var focusAllowed: CFTimeInterval = 0
 
-    init(assets: Assets) throws {
+    init(assets: Assets, model: Model = .duo) throws {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
@@ -98,8 +100,13 @@ final class Simulator: NSObject {
         current = Tab(id: 1, view: site, blank: false)
         tabs = [current]
 
-        device = try DeviceScene(model: assets.model)
-        phone = PhoneScreen(site: site, layout: ScreenLayout(display: .cover, landscape: false, split: false, minimised: false))
+        self.assets = assets
+        self.model = model
+        display = model.front
+        device = try DeviceScene(model, file: assets.file(for: model))
+        let layout = ScreenLayout(display: model.front, landscape: false, minimised: false)
+        self.layout = layout
+        phone = PhoneScreen(site: site, layout: layout)
         stage = StageView(frame: CGRect(x: 0, y: 0, width: 1120, height: 860), options: [
             SCNView.Option.preferredRenderingAPI.rawValue: SCNRenderingAPI.metal.rawValue,
             SCNView.Option.preferLowPowerDevice.rawValue: true,
@@ -110,6 +117,7 @@ final class Simulator: NSObject {
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
         super.init()
+        glow = [display: Spring(1)]
 
         stage.scene = device.scene
         stage.pointOfView = device.camera
@@ -122,7 +130,7 @@ final class Simulator: NSObject {
         stage.onOrbit = { [weak self] in self?.orbit(by: $0, $1) }
         stage.onReset = { [weak self] in self?.look(yaw: 0, pitch: 0) }
         stage.onPinch = { [weak self] amount in
-            guard let self else { return }
+            guard let self, self.model.folds else { return }
             setAngle(fold.target + amount * 110, live: true)
         }
         stage.onResize = { [weak self] in self?.reframe() }
@@ -187,10 +195,50 @@ final class Simulator: NSObject {
         return site
     }
 
+    // MARK: Phone
+
+    /// Puts another phone on the stage, with the same tabs and held the same way round.
+    func use(_ next: Model) throws {
+        guard next != model else { return }
+        guard recorder == nil else { throw PreviewError("Stop the recording before changing phones.") }
+        let device = try DeviceScene(next, file: assets.file(for: next))
+        dismissKeyboard()
+        turned = layout.size.width > layout.size.height
+        self.device = device
+        model = next
+        display = next.front
+        (angle, split, orbited, notice) = (0, false, false, nil)
+        fold.jump(to: 0)
+        roll.jump(to: turned ? 1 : 0)
+        yaw.jump(to: 0)
+        pitch.jump(to: 0)
+        glow = [display: Spring(1)]
+        painter.release()
+        stage.scene = device.scene
+        stage.pointOfView = device.camera
+        collapsed = false
+        applyLayout()
+        publish()
+        unsettled = true
+        applyPose()
+        if phone.lowered { land() }
+        stage.needsDisplay = true
+        stir()
+    }
+
+    /// For the menus, which remember the choice.
+    func pick(_ next: Model) {
+        do {
+            try use(next)
+            UserDefaults.standard.set(next.rawValue, forKey: "device")
+        } catch { show(error.localizedDescription) }
+    }
+
     // MARK: Pose
 
     var settled: Bool { fold.settled && roll.settled && yaw.settled && pitch.settled && !lifting && glow.values.allSatisfy(\.settled) }
     var preset: Preset? {
+        guard model.folds else { return nil }
         switch angle {
         case 0: return .closed
         case 180: return split ? .split : .open
@@ -199,6 +247,7 @@ final class Simulator: NSObject {
     }
 
     func choose(_ preset: Preset) {
+        guard model.folds else { return }
         notice = nil
         split = preset == .split
         if split { turned = false }
@@ -207,6 +256,7 @@ final class Simulator: NSObject {
     }
 
     func setAngle(_ next: CGFloat, live: Bool, keepSplit: Bool = false) {
+        guard model.folds else { return }
         let next = min(180, max(0, next))
         angle = next
         fold.target = next
@@ -225,7 +275,7 @@ final class Simulator: NSObject {
     }
 
     /// Orientation in terms of how the active display reads, which differs between the two.
-    func orient(landscape: Bool) { turn(display == .cover ? landscape : !landscape) }
+    func orient(landscape: Bool) { turn(display == .inner ? !landscape : landscape) }
 
     private func orbit(by dx: CGFloat, _ dy: CGFloat) {
         yaw.target += dx * 0.45
@@ -272,7 +322,7 @@ final class Simulator: NSObject {
         roll.step(dt, snap: 0.0005)
         yaw.step(dt, snap: 0.03)
         pitch.step(dt, snap: 0.03)
-        for key in [Display.cover, .inner] { glow[key]!.step(dt, snap: 0.004) }
+        for key in glow.keys { glow[key]!.step(dt, snap: 0.004) }
         applyPose()
         applyLayout()
         recorder?.film(at: link.targetTimestamp)
@@ -297,16 +347,24 @@ final class Simulator: NSObject {
     /// Safari moves to whichever display is in use, and re-lays out when the phone is turned.
     private func applyLayout() {
         // Different thresholds each way, so resting near the edge can't flip back and forth.
-        let next: Display = fold.value > (display == .cover ? 42 : 34) ? .inner : .cover
+        let next: Display = !model.folds ? .main : fold.value > (display == .cover ? 42 : 34) ? .inner : .cover
         if next != display {
             display = next
             unsettled = true
-            glow[next == .inner ? .cover : .inner]!.target = 0
+            glow[next == .inner ? .cover : .inner]?.target = 0
+            if glow[next] == nil { glow[next] = Spring(0) }
             collapsed = false
             dismissKeyboard()
         }
         let upright = roll.value < 0.5
-        let next2 = ScreenLayout(display: display, landscape: display == .inner ? upright : !upright, split: split, minimised: collapsed)
+        let landscape = display == .inner ? upright : !upright
+        // An iPhone on its side has no room for both Safari's controls and the keyboard.
+        let typing = display == .main && landscape && phone.chromeState.keyboard != nil && phone.chromeState.draft == nil
+        var edgeToEdge = false
+        if case .some(.some(let viewport)) = current.viewportMeta {
+            edgeToEdge = viewport.range(of: #"viewport-fit\s*=\s*cover"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let next2 = ScreenLayout(display: display, landscape: landscape, split: split, minimised: collapsed || typing, edgeToEdge: edgeToEdge)
         guard next2 != phone.layout else { return }
         phone.layout = next2
         layout = next2
@@ -330,7 +388,7 @@ final class Simulator: NSObject {
     func restGlass() {
         guard device.isFlat, settled, !phone.lowered, recorder == nil else { return }
         painter.release()
-        for display in [Display.cover, .inner] { device.show(NSColor.black, on: display) }
+        for display in Display.allCases { device.show(NSColor.black, on: display) }
     }
 
     private func reframe() {
@@ -450,10 +508,15 @@ final class Simulator: NSObject {
     }
 
     private func configurePage(_ tab: Tab? = nil) {
-        let size = phone.layout.size
-        var next: [String: Any] = ["width": size.width, "height": size.height, "pan": phone.pan, "keyboard": NSNull()]
+        let outer = phone.layout.size
+        // Safari on a phone reports its screen upright however it is held.
+        let size = display == .main && outer.width > outer.height ? CGSize(width: outer.height, height: outer.width) : outer
+        var next: [String: Any] = ["width": size.width, "height": size.height, "outerWidth": outer.width, "outerHeight": outer.height, "pan": phone.pan, "keyboard": NSNull()]
         if let top = phone.chrome.keyboardTop, phone.chromeState.draft == nil { next["keyboard"] = top - phone.layout.page.minY }
-        (tab ?? current).view?.callAsyncJavaScript("window.__duo?.configure(next)", arguments: ["next": next], in: nil, in: .page)
+        let view = (tab ?? current).view, safe = phone.layout.safeArea
+        view?.callAsyncJavaScript("window.__duo?.configure(next)", arguments: ["next": next], in: nil, in: .page)
+        view?.callAsyncJavaScript("duoSite.setSafeArea(insets)", arguments: ["insets": ["top": safe.top, "right": safe.right, "bottom": safe.bottom, "left": safe.left]],
+                                  in: nil, in: SiteBridge.world)
     }
 
     private func touched() {
@@ -481,6 +544,7 @@ final class Simulator: NSObject {
         guard phone.chromeState.tabs == nil else { return }
         phone.chromeState.draft = nil
         phone.chromeState.keyboard = keyboard
+        applyLayout()
         Task { await revealFocus() }
     }
 
@@ -502,6 +566,7 @@ final class Simulator: NSObject {
             site.callAsyncJavaScript("duoSite.dismiss()", in: current.focusFrame, in: SiteBridge.world)
         }
         current.focus = [:]
+        applyLayout()
         configurePage()
     }
 
@@ -681,6 +746,7 @@ final class Simulator: NSObject {
         state.background = current.blank ? NSColor(white: 0.95, alpha: 1) : site.underPageBackgroundColor ?? .white
         state.blank = current.blank
         if state.tabs != nil { state.tabs = cards() }
+        state.row = model == .iPhone13 ? tabs.map { .init(id: $0.id, title: $0.title, current: $0 === current) } : []
         let index = tabs.firstIndex { $0 === current } ?? 0
         func label(_ tab: Tab) -> String { tab.blank ? tab.title : ScreenChrome.shortAddress(tab.address) }
         state.before = index > 0 ? label(tabs[index - 1]) : nil
@@ -752,7 +818,7 @@ final class Simulator: NSObject {
         Task {
             do {
                 let data = try await capture(.device)
-                let file = Self.desktopFile("png")
+                let file = desktopFile("png")
                 try data.write(to: file)
                 show("Saved to Desktop")
             } catch { show(error.localizedDescription) }
@@ -764,13 +830,14 @@ final class Simulator: NSObject {
     func state() -> [String: Any] {
         var result: [String: Any] = [
             "url": url, "title": title, "loading": loading, "canGoBack": canGoBack, "canGoForward": canGoForward,
-            "angle": Double(angle), "pose": preset?.rawValue ?? "", "display": display.rawValue, "layout": phone.layout.name,
+            "device": model.rawValue, "display": display.rawValue, "layout": phone.layout.name,
             "orientation": phone.layout.size.width > phone.layout.size.height ? "landscape" : "portrait",
             "yaw": Double(yaw.target), "pitch": Double(pitch.target), "toolbar": collapsed ? "minimised" : "expanded",
             "viewport": ["width": phone.layout.viewport.width, "height": phone.layout.viewport.height],
             "tab": (tabs.firstIndex { $0 === current } ?? 0) + 1, "tabs": tabs.count, "recording": recorder != nil,
             "keyboard": phone.chromeState.keyboard != nil, "focused": current.focus["focused"] as? Bool ?? false,
         ]
+        if let preset { (result["angle"], result["pose"]) = (Double(angle), preset.rawValue) }
         if let top = phone.chrome.keyboardTop { result["visibleHeight"] = top - phone.layout.page.minY }
         if let kind = current.focus["inputType"] as? String, !kind.isEmpty { result["inputType"] = kind }
         if case .some(.none) = current.viewportMeta { result["warning"] = "No viewport meta tag: Safari lays this page out 980px wide." }
@@ -823,7 +890,7 @@ extension Simulator: WKScriptMessageHandler {
             applyLayout()
         case "meta" where message.frameInfo.isMainFrame:
             tab.viewportMeta = .some(body["viewport"] as? String)
-            if tab === current { applyZoom() }
+            if tab === current { applyZoom(); applyLayout() }
         default: break
         }
     }

@@ -41,28 +41,23 @@ struct ControlBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
+            Menu {
+                ForEach(Model.allCases, id: \.self) { model in
+                    Toggle(model.title, isOn: Binding(get: { simulator.model == model }, set: { _ in simulator.pick(model) }))
+                }
+            } label: {
+                Text(simulator.model.title).fontWeight(.medium)
+            }
+            .menuStyle(.button)
+            .fixedSize()
+            .help("Change phone")
+            .accessibilityLabel("Phone")
+            Divider().frame(height: 22)
             Button { simulator.turn() } label: { PhoneIcon(kind: .rotate).frame(width: 40, height: 36).contentShape(.rect) }
                 .buttonStyle(.plain)
                 .help("Rotate (⌥⌘R)")
                 .accessibilityLabel("Rotate")
-            Divider().frame(height: 22)
-            HStack(spacing: 4) {
-                pose(.closed, "Closed", 1)
-                pose(.book, "Book", 2)
-                pose(.open, "Open", 3)
-                pose(.split, "Split", 4)
-            }
-            Divider().frame(height: 20)
-            HStack(spacing: 10) {
-                Slider(value: Binding(get: { simulator.angle }, set: { simulator.setAngle($0 < 3 ? 0 : $0 > 177 ? 180 : $0, live: true) }), in: 0...180)
-                    .controlSize(.small)
-                    .frame(width: 150)
-                    .accessibilityLabel("Hinge angle")
-                Text("\(Int(simulator.angle.rounded()))°")
-                    .monospacedDigit()
-                    .frame(width: 34, alignment: .trailing)
-            }
-            .help("Hinge angle. You can also pinch on the phone.")
+            if simulator.model.folds { folding }
             Divider().frame(height: 20)
             if simulator.orbited {
                 Button("Face front", systemImage: "scope") { simulator.look(yaw: 0, pitch: 0) }
@@ -85,6 +80,27 @@ struct ControlBar: View {
         .frame(height: 48)
         .glassEffect(.regular, in: .capsule)
         .fixedSize()
+    }
+
+    @ViewBuilder private var folding: some View {
+            Divider().frame(height: 22)
+            HStack(spacing: 4) {
+                pose(.closed, "Closed", 1)
+                pose(.book, "Book", 2)
+                pose(.open, "Open", 3)
+                pose(.split, "Split", 4)
+            }
+            Divider().frame(height: 20)
+            HStack(spacing: 10) {
+                Slider(value: Binding(get: { simulator.angle }, set: { simulator.setAngle($0 < 3 ? 0 : $0 > 177 ? 180 : $0, live: true) }), in: 0...180)
+                    .controlSize(.small)
+                    .frame(width: 150)
+                    .accessibilityLabel("Hinge angle")
+                Text("\(Int(simulator.angle.rounded()))°")
+                    .monospacedDigit()
+                    .frame(width: 34, alignment: .trailing)
+            }
+            .help("Hinge angle. You can also pinch on the phone.")
     }
 
     private func pose(_ preset: Simulator.Preset, _ label: String, _ key: Int) -> some View {

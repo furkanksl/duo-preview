@@ -1,6 +1,6 @@
 # Duo Preview
 
-An iPhone Duo on your Mac for testing websites. It folds Apple's own 3D model, and the page stays live on the glass at every angle: tap it, scroll it and type into it while the phone is half open.
+An iPhone Duo or iPhone 13 on your Mac for testing websites. The Duo folds Apple's own 3D model, and the page stays live on the glass at every angle: tap it, scroll it and type into it while the phone is half open.
 
 It is a small native app (SceneKit and WebKit). It does not use Xcode's simulator.
 
@@ -9,7 +9,7 @@ It is a small native app (SceneKit and WebKit). It does not use Xcode's simulato
 Needs macOS 26 or later and Xcode's command line tools.
 
 ```sh
-python3 scripts/prepare-model.py   # once, downloads Apple's model
+python3 scripts/prepare-model.py   # once, downloads Apple's models
 ./scripts/run
 ```
 
@@ -19,6 +19,7 @@ python3 scripts/prepare-model.py   # once, downloads Apple's model
 
 | To | Do |
 |---|---|
+| Change phone | The name in the control bar, or ⌥⌘1 for iPhone Duo and ⌥⌘2 for iPhone 13. Your tabs come along |
 | Fold | Drag the hinge slider, pinch on the phone, or press ⌘1 to ⌘4 for Closed, Book, Open and Split |
 | Turn it around | Drag outside the screen. Double-click the backdrop or press ⌘0 to face front |
 | Rotate | ⌥⌘R |
@@ -45,6 +46,15 @@ These match the sizes Apple published for [Safari 27.1](https://webkit.org/blog/
 | Inner, landscape | 951 | 585 | 620 |
 | Inner, split | 385 | 571 | 609 |
 
+The iPhone 13's were measured in Safari 27.0 on Apple's own simulator:
+
+| iPhone 13 | Width | Small height | Large height |
+|---|---|---|---|
+| Portrait | 390 | 699 | 739 |
+| Landscape | 750, or 844 with `viewport-fit=cover` | 280 | 390 |
+
+On its side, `env(safe-area-inset-*)` gives 20 at the bottom, and 47 left and right with `viewport-fit=cover`. In portrait they are all 0, because Safari's own controls already keep clear of the notch.
+
 `svh`, `lvh`, `innerHeight` and a device pixel ratio of 3 follow from these. The keyboard shrinks `visualViewport` and leaves the layout alone, as on iOS. A page without a viewport tag is laid out 980 pixels wide.
 
 ## From a terminal or an agent
@@ -57,7 +67,8 @@ These match the sizes Apple published for [Safari 27.1](https://webkit.org/blog/
 ./dist/duo tap '#email'
 ./dist/duo type 'me@example.com'
 ./dist/duo tab new localhost:3000/cart   # then: tabs, tab 1, tab close 2
-./dist/duo pose book
+./dist/duo device iphone-13            # or duo
+./dist/duo pose book                   # iPhone Duo only
 ./dist/duo screenshot phone.png       # the phone; --screen for the display, --website for the page
 ./dist/duo record start demo.mp4      # then: record stop
 ./dist/duo console                    # logs and errors from the page
@@ -72,11 +83,13 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 - The Device Posture and Viewport Segments APIs are absent. On the phone they are off by default.
 - The four most recent tabs keep running. Older ones sleep to save memory and reload when you return, losing unsaved form text.
 - Pages stop dead at the top and bottom instead of bouncing.
+- The Mac's engine has no safe areas, so on an iPhone 13 held sideways the app rewrites `env(safe-area-inset-*)` in the page's styles. Stylesheets from another site can't be read, and keep 0.
+- The iPhone 13's landscape sizes were measured with several tabs open. With one tab, Safari may leave the page a little taller.
 - The second window in Split is a placeholder.
 - The status bar, the exact keyboard sizes and Safari's inner-display bar are drawn from reference images and may differ in detail.
 
 ## Test
 
-`xcrun swift test` checks the viewports, touch mapping on bent glass, address handling, and the app end to end. It briefly opens windows behind your others.
+`xcrun swift test` checks the viewports, touch mapping on both phones, address handling, and the app end to end. It briefly opens windows behind your others.
 
-The hinge geometry is adapted from [Doan Labs' Duo](https://github.com/doan-labs/duo) (MIT, see `vendor/`). The phone model belongs to Apple and is not redistributed.
+The hinge geometry is adapted from [Doan Labs' Duo](https://github.com/doan-labs/duo) (MIT, see `vendor/`). The phone models belong to Apple and are not redistributed.

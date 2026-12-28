@@ -21,6 +21,10 @@ enum SiteBridge {
         const real = Object.getOwnPropertyDescriptor(Screen.prototype, name)?.get;
         define(Screen.prototype, name, function () { return host[key] || real?.call(this); });
       }
+      for (const name of ['outerWidth', 'outerHeight']) {
+        const real = Object.getOwnPropertyDescriptor(window, name)?.get;
+        define(window, name, () => host[name] || real?.call(window));
+      }
       const viewport = window.visualViewport;
       if (viewport) {
         const real = name => Object.getOwnPropertyDescriptor(VisualViewport.prototype, name).get.bind(viewport);
@@ -153,6 +157,43 @@ enum SiteBridge {
         document.readyState === 'loading' ? addEventListener('DOMContentLoaded', meta, {once: true}) : meta();
       }
 
+      // WebKit on a Mac always answers env(safe-area-inset-*) with 0, so point the page's styles at values of our own.
+      // Only an iPhone on its side has any, and until one is seen the page's styles are left alone.
+      const safe = document.createElement('style');
+      let adapting = false;
+      const own = text => text.replace(/env\\(\\s*safe-area-inset-(top|right|bottom|left)/gi, 'var(--duo-safe-area-inset-$1');
+      function adaptRules(rules) {
+        for (const rule of rules) {
+          if (rule.style?.cssText.includes('safe-area-inset') && /env\\(/i.test(rule.style.cssText)) rule.style.cssText = own(rule.style.cssText);
+          if (rule.cssRules) adaptRules(rule.cssRules);
+          if (rule.styleSheet) adaptSheet(rule.styleSheet);
+        }
+      }
+      // A stylesheet from another site can't be read.
+      function adaptSheet(sheet) { try { adaptRules(sheet.cssRules); } catch {} }
+      function adapt() {
+        for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) adaptSheet(sheet);
+        for (const element of document.querySelectorAll('[style*="safe-area-inset"]')) {
+          if (/env\\(/i.test(element.style.cssText)) element.style.cssText = own(element.style.cssText);
+        }
+      }
+      function setSafeArea(insets) {
+        const sides = Object.entries(insets);
+        if (!adapting && sides.every(([, size]) => !size)) return;
+        safe.textContent = `:root { ${sides.map(([side, size]) => `--duo-safe-area-inset-${side}: ${size}px`).join('; ')} }`;
+        if (!safe.isConnected) document.documentElement?.append(safe);
+        adapt();
+        if (adapting) return;
+        adapting = true;
+        document.addEventListener('load', event => event.target instanceof HTMLLinkElement && adapt(), true);
+        addEventListener('load', adapt);
+        new MutationObserver(changes => {
+          const styled = node => node !== safe && (node instanceof HTMLStyleElement || node.parentNode instanceof HTMLStyleElement ||
+            node instanceof Element && !!node.querySelector('style, [style*="safe-area-inset"]') || node instanceof Element && node.matches('[style*="safe-area-inset"]'));
+          if (changes.some(change => [...change.addedNodes].some(styled))) adapt();
+        }).observe(document, {childList: true, subtree: true});
+      }
+
       const interactive = 'a[href], button, input:not([type=hidden]), select, textarea, summary, label[for], [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable=true]';
       function path(element) {
         if (element.id && document.querySelectorAll('#' + CSS.escape(element.id)).length === 1) return '#' + CSS.escape(element.id);
@@ -174,6 +215,7 @@ enum SiteBridge {
 
       globalThis.duoSite = {
         report,
+        setSafeArea,
         setCollapsed(value) { collapsed = value; },
         // Scrolls a match into view and returns the point a finger would press.
         locate(selector, visible) {

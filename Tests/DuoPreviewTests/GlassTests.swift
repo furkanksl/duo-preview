@@ -8,7 +8,7 @@ import Testing
 @Test(arguments: [(0.0, 0.0, 0.0), (180, 0, 0), (115, 0, 0), (70, 0, 0), (120, 1, 0), (150, 0, 25), (0, 1, -20)])
 func touchesLandWhereTheGlassIsDrawn(_ angle: Double, _ roll: Double, _ yaw: Double) throws {
     let assets = try Assets.locate()
-    let device = try DeviceScene(model: assets.model)
+    let device = try DeviceScene(.duo, file: assets.file(for: .duo))
     let view = SCNView(frame: CGRect(x: 0, y: 0, width: 1100, height: 800))
     view.scene = device.scene
     view.pointOfView = device.camera

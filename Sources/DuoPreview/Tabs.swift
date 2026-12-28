@@ -100,6 +100,8 @@ extension Simulator {
         dismissKeyboard()
         window.makeFirstResponder(nil)
         photograph()
+        // An iPhone's controls hide while you read, and the overview needs them.
+        if model == .iPhone13 { setToolbar(minimised: false) }
         phone.chromeState.tabScroll = .greatestFiniteMagnitude
         phone.chromeState.tabs = cards()
     }

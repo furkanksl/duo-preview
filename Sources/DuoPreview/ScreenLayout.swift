@@ -1,13 +1,23 @@
-import CoreGraphics
+import AppKit
 
-/// Which piece of glass Safari is running on.
-enum Display: String { case cover, inner }
+/// The phones on offer.
+enum Model: String, CaseIterable {
+    case duo, iPhone13 = "iphone-13"
+    var title: String { self == .duo ? "iPhone Duo" : "iPhone 13" }
+    var folds: Bool { self == .duo }
+    /// The display that faces you when the phone is first picked up.
+    var front: Display { self == .duo ? .cover : .main }
+}
+
+/// Which piece of glass Safari is running on. `main` belongs to a phone that doesn't fold.
+enum Display: String, CaseIterable { case cover, inner, main }
 
 /// Where Safari puts the page on each display, in CSS pixels.
 ///
 /// The display sizes come from Apple's model (cover glass 7.739 x 11.251 cm, inner 15.799 x 11.104 cm)
 /// and agree with the viewport table Apple published for Safari 27.1:
 /// every viewport below is display size minus Safari's own controls, to the pixel.
+/// The iPhone 13's were measured in Safari 27.0 on Apple's simulator of it.
 struct ScreenLayout: Equatable {
     let name: String
     let size: CGSize
@@ -24,15 +34,43 @@ struct ScreenLayout: Equatable {
     /// The second window when two are side by side.
     let neighbour: CGRect?
     let minimised: Bool
+    let display: Display
+    /// Clock and battery either side of a notch.
+    var status: CGRect?
+    /// What `env(safe-area-inset-*)` reports.
+    var safeArea = NSEdgeInsets()
+
+    static func == (a: ScreenLayout, b: ScreenLayout) -> Bool {
+        a.name == b.name && a.page == b.page && a.minimised == b.minimised && NSEdgeInsetsEqual(a.safeArea, b.safeArea)
+    }
 
     /// What the page sees as innerWidth x innerHeight.
     var viewport: CGSize { CGSize(width: page.width, height: page.height - obscured) }
 
     static let stripWidth: CGFloat = 84
 
-    init(display: Display, landscape: Bool, split: Bool, minimised: Bool) {
+    /// `edgeToEdge` is for pages that ask to run under the notch with `viewport-fit=cover`.
+    init(display: Display, landscape: Bool, split: Bool = false, minimised: Bool, edgeToEdge: Bool = false) {
         self.minimised = minimised
+        self.display = display
         switch display {
+        case .main where landscape:
+            size = CGSize(width: 844, height: 390)
+            name = "Landscape"
+            // Scrolling hides the controls altogether.
+            let bar: CGFloat = minimised ? 0 : 110, side: CGFloat = edgeToEdge ? 0 : 47
+            page = CGRect(x: side, y: bar, width: size.width - side * 2, height: size.height)
+            topBar = minimised ? nil : CGRect(x: 0, y: 0, width: size.width, height: bar)
+            (strip, neighbour) = (nil, nil)
+            (leastObscured, mostObscured) = (0, 110)
+            safeArea = NSEdgeInsets(top: 0, left: 47 - side, bottom: 20, right: 47 - side)
+        case .main:
+            size = CGSize(width: 390, height: 844)
+            name = "Portrait"
+            status = CGRect(x: 0, y: 0, width: size.width, height: 47)
+            page = CGRect(x: 0, y: 47, width: size.width, height: size.height - 47)
+            (topBar, strip, neighbour) = (nil, nil, nil)
+            (leastObscured, mostObscured) = (58, 98)
         case .cover:
             size = landscape ? CGSize(width: 678, height: 466) : CGSize(width: 466, height: 678)
             name = landscape ? "Cover landscape" : "Cover portrait"
