@@ -104,6 +104,14 @@ final class Painter {
             controls = (layout, phone.chromeState, scale, image)
         }
         Self.upright(controls!.image, in: bounds, context)
+        if phone.showsFinger, let finger = phone.finger {
+            let spot = CGRect(x: finger.x - 17, y: finger.y - 17, width: 34, height: 34)
+            context.setFillColor(gray: 0.55, alpha: 0.45)
+            context.fillEllipse(in: spot)
+            context.setStrokeColor(gray: 1, alpha: 0.8)
+            context.setLineWidth(1.5)
+            context.strokeEllipse(in: spot)
+        }
     }
 
     private static func upright(_ image: CGImage, in rect: CGRect, _ context: CGContext) {

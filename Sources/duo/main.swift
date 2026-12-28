@@ -40,6 +40,9 @@ Capture
   screenshot --screen <file.png>   The display, flat, at 3x
   screenshot --website <file.png>  The visible page alone
 
+  record start [file.mp4]          Film the phone; saves to the Desktop without a file name
+  record stop                      Finish, and print where the recording is
+
   quit
 """
 
@@ -80,6 +83,10 @@ if command == "screenshot" {
     }
     guard arguments.count == 1, !arguments[0].hasPrefix("--") else { fail("Usage: duo screenshot [--screen|--website] <file.png>", 2) }
     arguments = [shot, URL(fileURLWithPath: arguments[0]).standardizedFileURL.path]
+}
+
+if command == "record", arguments.count == 2, arguments[0] == "start" {
+    arguments[1] = URL(fileURLWithPath: arguments[1]).standardizedFileURL.path
 }
 
 let request = Request(command: command, arguments: arguments)

@@ -41,6 +41,10 @@ final class DeviceScene {
 
     let scene = SCNScene()
     let camera = SCNNode()
+    /// A second camera for recordings, with a backdrop only it can see.
+    let film = SCNNode()
+    private let backdrop = SCNNode(geometry: SCNPlane(width: 1, height: 1))
+    private static let backdropMask = 2
     private let orbit = SCNNode()
     private let roll = SCNNode()
     private let lean = SCNNode()
@@ -76,6 +80,7 @@ final class DeviceScene {
         lens.zFar = 120
         camera.camera = lens
         camera.position = SCNVector3(0, 0, Self.eye)
+        lens.categoryBitMask = ~Self.backdropMask
         scene.rootNode.addChildNode(camera)
         apply(Pose())
     }
@@ -342,7 +347,34 @@ final class DeviceScene {
     }
 
     /// Keeps the phone inside `area` of a view (origin bottom left), allowing for how perspective enlarges a raised half.
-    func frame(in view: CGSize, area: CGRect) {
+    /// Puts up the recording camera with a picture behind the phone, or takes it down.
+    func filmCamera(_ picture: CGImage?) {
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        defer { SCNTransaction.commit() }
+        guard let picture, let lens = camera.camera?.copy() as? SCNCamera else {
+            film.removeFromParentNode()
+            backdrop.geometry?.firstMaterial?.diffuse.contents = nil
+            return
+        }
+        lens.categoryBitMask = -1
+        film.camera = lens
+        let material = backdrop.geometry!.firstMaterial!
+        material.lightingModel = .constant
+        material.diffuse.contents = picture
+        // Drawn first and never in the way, so its distance doesn't matter.
+        material.writesToDepthBuffer = false
+        material.readsFromDepthBuffer = false
+        backdrop.renderingOrder = -1000
+        backdrop.categoryBitMask = Self.backdropMask
+        backdrop.position = SCNVector3(0, 0, -Self.eye)
+        backdrop.castsShadow = false
+        film.addChildNode(backdrop)
+        scene.rootNode.addChildNode(film)
+    }
+
+    func frame(in view: CGSize, area: CGRect, through other: SCNNode? = nil) {
+        let camera = other ?? self.camera
         guard view.width > 0, view.height > 0, area.width > 40, area.height > 40 else { return }
         var low = CGPoint(x: CGFloat.infinity, y: .infinity), high = CGPoint(x: -CGFloat.infinity, y: -.infinity)
         for x in [-Self.bodyHalfWidth, 0, Self.bodyHalfWidth] {
@@ -365,6 +397,7 @@ final class DeviceScene {
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         camera.camera?.fieldOfView = 2 * atan(view.height / 2 / scale / Self.eye) * 180 / .pi
+        if other != nil { backdrop.scale = SCNVector3(view.width / scale, view.height / scale, 1) }
         camera.position = SCNVector3((view.width / 2 - area.midX) / scale + (low.x + high.x) / 2,
                                      (view.height / 2 - area.midY) / scale + (low.y + high.y) / 2, Self.eye)
         SCNTransaction.commit()

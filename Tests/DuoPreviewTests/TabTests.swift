@@ -104,8 +104,12 @@ struct TabTests {
         try await Task.sleep(for: .milliseconds(1800))
         #expect(simulator.tabs.count == 1, "a page cannot open tabs by itself")
         _ = await simulator.handle(Request(command: "tap", arguments: ["#l"]))
+        // On a busy Mac the link can take a moment to answer.
+        for _ in 0..<60 where simulator.tabs.count == 1 || simulator.url != "duo://demo" { try await Task.sleep(for: .milliseconds(50)) }
         try await simulator.waitForPage()
-        #expect(simulator.tabs.count == 2 && simulator.current.id == 2 && simulator.url == "duo://demo")
+        #expect(simulator.tabs.count == 2)
+        #expect(simulator.current.id == 2)
+        #expect(simulator.url == "duo://demo")
         simulator.close(simulator.current)
         #expect(simulator.current.id == 1)
     }

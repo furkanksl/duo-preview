@@ -39,6 +39,10 @@ struct PhoneTests {
         let onStage = simulator.stage.projectPoint(simulator.device.corner(.inner, u: target.x / layout.size.width,
                                                                            v: (target.y + layout.page.minY) / layout.size.height))
         try await press(simulator, simulator.stage, CGPoint(x: onStage.x, y: onStage.y))
+        for _ in 0..<60 {
+            if try await simulator.site.evaluateJavaScript("!!window.hit") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         let hit = try #require(try await simulator.site.evaluateJavaScript("window.hit") as? [Any])
         #expect(abs((hit[0] as! Double) - target.x) <= 2 && abs((hit[1] as! Double) - target.y) <= 2, "landed at \(hit)")
         #expect(hit[2] as? Bool == true)

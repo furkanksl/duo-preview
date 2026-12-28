@@ -119,6 +119,10 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     static let edgeReach: CGFloat = 22, edgeCommit: CGFloat = 70
     private var touch: Touch?
     private var origin: CGPoint?
+    /// Where the finger is, drawn as a dot in recordings so viewers can follow along.
+    private(set) var finger: CGPoint?
+    var showsFinger = false
+    private var fingerTask: Task<Void, Never>?
     private var wantsDrag = false
     private var glide: Task<Void, Never>?
 
@@ -127,6 +131,8 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         glide?.cancel()
         wantsDrag = false
         origin = point
+        fingerTask?.cancel()
+        finger = point
         onTouch()
         if chrome.covers(point) {
             let action = chrome.action(at: point)
@@ -141,6 +147,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     }
 
     func touchMoved(_ point: CGPoint) {
+        finger = point
         switch touch {
         case .control(let action):
             chromeState.pressed = chrome.action(at: point) == action ? action : nil
@@ -194,6 +201,13 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
 
     func touchUp(_ point: CGPoint, clicks: Int = 1) {
         defer { touch = nil }
+        // Long enough for a quick tap to be seen.
+        fingerTask = Task {
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            finger = nil
+            if showsFinger { onChange() }
+        }
         switch touch {
         case .control(let action):
             chromeState.pressed = nil

@@ -65,6 +65,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         ])
     }
 
+    /// Quitting mid-recording saves it first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let simulator, simulator.recorder != nil else { return .terminateNow }
+        Task {
+            _ = try? await simulator.stopRecording()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func windowDidBecomeKey(_ notification: Notification) { if NSApplication.shared.isActive { simulator?.drive(false) } }
 
@@ -79,6 +89,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     @objc private func goForward() { simulator?.site.goForward() }
     @objc private func demo() { simulator?.open(Assets.demoAddress) }
     @objc private func screenshot() { simulator?.captureToDesktop() }
+    @objc private func record() { simulator?.toggleRecording() }
     @objc private func rotate() { simulator?.turn() }
     @objc private func faceFront() { simulator?.look(yaw: 0, pitch: 0) }
     @objc private func pose(_ item: NSMenuItem) { simulator?.choose(Simulator.Preset.allCases[item.tag]) }
@@ -109,6 +120,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             item("Open Location…", #selector(focusAddress), "l"),
             item("Open Demo Page", #selector(demo), "d"),
             item("Save Screenshot", #selector(screenshot), "s"),
+            item("Start or Stop Recording", #selector(record), "s", shift: true),
             .separator(),
             item("Close Tab", #selector(closeTab), "w"),
             item("Close Window", #selector(NSWindow.performClose(_:)), "W", mine: false),

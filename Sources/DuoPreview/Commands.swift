@@ -136,9 +136,18 @@ extension Simulator {
             guard let shot = Shot(rawValue: arguments[0]), arguments[1].hasPrefix("/") else { throw PreviewError("Give a file path for the screenshot.") }
             try await capture(shot).write(to: URL(fileURLWithPath: arguments[1]), options: .atomic)
             return arguments[1]
+        case ("record", 1) where arguments[0] == "start":
+            try startRecording()
+        case ("record", 2) where arguments[0] == "start":
+            guard arguments[1].hasPrefix("/"), arguments[1].lowercased().hasSuffix(".mp4") else { throw PreviewError("Give a file name ending in .mp4.") }
+            try startRecording(to: URL(fileURLWithPath: arguments[1]))
+        case ("record", 1) where arguments[0] == "stop":
+            return try await stopRecording().path
         case ("stats", 0): return try json(["frames": frames, "paints": paints])
         case ("quit", 0):
-            Task { try? await Task.sleep(for: .milliseconds(150)); NSApplication.shared.terminate(nil) }
+            if recorder != nil { _ = try? await stopRecording() }
+            // From the run loop, not a task: quitting waits, and would hold up everything else on this thread.
+            Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { _ in MainActor.assumeIsolated { NSApplication.shared.terminate(nil) } }
         default:
             throw PreviewError("Unknown command or wrong number of arguments. Run duo help.")
         }

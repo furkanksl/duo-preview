@@ -31,6 +31,7 @@ python3 scripts/prepare-model.py   # once, downloads Apple's model
 | Go back or forward | Swipe in from the left or right edge of the page, or use the arrows |
 | Inspect | Right-click the page when the phone is flat, or use Safari's Develop menu |
 | Save a screenshot | ⌘S, to the Desktop |
+| Record a video | The round button beside the camera, or ⇧⌘S; again to stop. Saves an MP4 of the phone to the Desktop, with a dot where you touch and no sound |
 
 ## Viewports
 
@@ -58,6 +59,7 @@ These match the sizes Apple published for [Safari 27.1](https://webkit.org/blog/
 ./dist/duo tab new localhost:3000/cart   # then: tabs, tab 1, tab close 2
 ./dist/duo pose book
 ./dist/duo screenshot phone.png       # the phone; --screen for the display, --website for the page
+./dist/duo record start demo.mp4      # then: record stop
 ./dist/duo console                    # logs and errors from the page
 ```
 

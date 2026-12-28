@@ -36,6 +36,8 @@ final class Simulator: NSObject {
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var notice: String?
+    /// When the current recording began, or nil when there is none.
+    var recording: Date?
 
     @ObservationIgnored let window: SimulatorWindow
     @ObservationIgnored var tabs: [Tab]
@@ -51,6 +53,9 @@ final class Simulator: NSObject {
     @ObservationIgnored let device: DeviceScene
     @ObservationIgnored private let painter: Painter
     @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored var recorder: Recorder?
+    @ObservationIgnored var pulse: Task<Void, Never>?
+    var moving: Bool { link?.isPaused == false }
     @ObservationIgnored private var lastTick: CFTimeInterval = 0
     @ObservationIgnored private var fold = Spring(0)
     @ObservationIgnored private var roll = Spring(0)
@@ -270,6 +275,7 @@ final class Simulator: NSObject {
         for key in [Display.cover, .inner] { glow[key]!.step(dt, snap: 0.004) }
         applyPose()
         applyLayout()
+        recorder?.film(at: link.targetTimestamp)
         if settled {
             link.isPaused = true
             if device.isFlat { land() }
@@ -316,10 +322,15 @@ final class Simulator: NSObject {
             await repaint()
             guard settled, device.isFlat else { return }
             phone.lowered = false
-            // The web view covers the glass now, so nothing needs the pictures behind it.
-            painter.release()
-            for display in [Display.cover, .inner] { device.show(NSColor.black, on: display) }
+            restGlass()
         }
+    }
+
+    /// Face-on, the web view covers the glass, so nothing but a recording needs the pictures behind it.
+    func restGlass() {
+        guard device.isFlat, settled, !phone.lowered, recorder == nil else { return }
+        painter.release()
+        for display in [Display.cover, .inner] { device.show(NSColor.black, on: display) }
     }
 
     private func reframe() {
@@ -328,10 +339,13 @@ final class Simulator: NSObject {
         if device.isFlat { placeScreen() }
     }
 
-    private func aimCamera() {
+    func aimCamera() {
         let size = stage.bounds.size
         guard size.width > 0 else { return }
         device.frame(in: size, area: CGRect(x: 28, y: 92, width: size.width - 56, height: size.height - 92 - 70))
+        if recorder != nil {
+            device.frame(in: Recorder.size, area: CGRect(origin: .zero, size: Recorder.size).insetBy(dx: 90, dy: 90), through: device.film)
+        }
     }
 
     private func placeScreen() {
@@ -357,21 +371,21 @@ final class Simulator: NSObject {
     // MARK: Painting the bent glass
 
     /// Something moved: paint every frame for a moment.
-    private func stir() {
+    func stir() {
         busyUntil = CACurrentMediaTime() + 0.7
         startPainting()
     }
 
     private func startPainting() {
-        guard phone.lowered, paintTask == nil else { return }
+        guard phone.lowered || recorder != nil, paintTask == nil else { return }
         paintTask = Task {
             var rest = 0.016
-            while phone.lowered, !Task.isCancelled {
-                let visible = window.driven || window.occlusionState.contains(.visible)
+            while phone.lowered || recorder != nil, !Task.isCancelled {
+                let visible = window.driven || recorder != nil || window.occlusionState.contains(.visible)
                 let changed = visible ? await repaint() : false
                 // Follow a moving page at full rate, and look in on a still one now and then.
                 let busy = changed || CACurrentMediaTime() < busyUntil
-                rest = busy ? 0.012 : min(1, rest * 1.6)
+                rest = busy ? 0.012 : min(recorder == nil ? 1 : 0.05, rest * 1.6)
                 let wake = CACurrentMediaTime() + rest
                 while CACurrentMediaTime() < wake {
                     if !busy, CACurrentMediaTime() < busyUntil { break }
@@ -383,7 +397,7 @@ final class Simulator: NSObject {
     }
 
     @discardableResult
-    private func repaint() async -> Bool {
+    func repaint() async -> Bool {
         let fresh = unsettled
         unsettled = false
         let target = display, plan = phone.layout, tab = current
@@ -394,6 +408,7 @@ final class Simulator: NSObject {
         if let texture {
             paints += 1
             device.show(texture, on: target)
+            film()
         }
         if glow[target]!.target != 1 {
             glow[target]!.target = 1
@@ -737,9 +752,7 @@ final class Simulator: NSObject {
         Task {
             do {
                 let data = try await capture(.device)
-                let stamp = Date.now.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) at \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)",
-                                                         timeZone: .current, calendar: .current))
-                let file = URL.desktopDirectory.appending(path: "iPhone Duo \(stamp).png")
+                let file = Self.desktopFile("png")
                 try data.write(to: file)
                 show("Saved to Desktop")
             } catch { show(error.localizedDescription) }
@@ -755,7 +768,7 @@ final class Simulator: NSObject {
             "orientation": phone.layout.size.width > phone.layout.size.height ? "landscape" : "portrait",
             "yaw": Double(yaw.target), "pitch": Double(pitch.target), "toolbar": collapsed ? "minimised" : "expanded",
             "viewport": ["width": phone.layout.viewport.width, "height": phone.layout.viewport.height],
-            "tab": (tabs.firstIndex { $0 === current } ?? 0) + 1, "tabs": tabs.count,
+            "tab": (tabs.firstIndex { $0 === current } ?? 0) + 1, "tabs": tabs.count, "recording": recorder != nil,
             "keyboard": phone.chromeState.keyboard != nil, "focused": current.focus["focused"] as? Bool ?? false,
         ]
         if let top = phone.chrome.keyboardTop { result["visibleHeight"] = top - phone.layout.page.minY }
@@ -775,7 +788,7 @@ final class Simulator: NSObject {
     }
 
     func watchOcclusion() {
-        let on = window.driven
+        let on = window.driven || recorder != nil
         let detection = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
         guard site.responds(to: detection) else { return }
         typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
