@@ -8,7 +8,16 @@ import WebKit
 /// the 3D view, still running, and touches found on the glass are handed to it by position.
 @MainActor
 final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
-    let site: WKWebView
+    /// The current tab's page.
+    var site: WKWebView {
+        didSet {
+            guard site !== oldValue else { return }
+            glide?.cancel()
+            oldValue.removeFromSuperview()
+            pageClip.addSubview(site)
+            arrange()
+        }
+    }
     var layout: ScreenLayout { didSet { if layout != oldValue { arrange() } } }
     var chromeState = ScreenChrome.State() { didSet { if chromeState != oldValue { refreshChrome() } } }
     private(set) var chrome: ScreenChrome
@@ -16,6 +25,10 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     var pan: CGFloat = 0 { didSet { if pan != oldValue { arrange() } } }
     var onAction: (ScreenChrome.Action) -> Void = { _ in }
     var onTouch: () -> Void = {}
+    /// The address bar was swiped this far from where it rests, and whether the finger has left it.
+    var onSlide: (CGFloat, Bool) -> Void = { _, _ in }
+    /// A finger or trackpad moved the tab overview.
+    var onGrid: (CGFloat) -> Void = { _ in }
     /// Called whenever something drawn on the screen may have changed.
     var onChange: () -> Void = {}
 
@@ -97,8 +110,15 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         case page(start: CGPoint, decision: Task<Bool, Never>)
         case scroll(last: CGPoint, time: TimeInterval, velocity: CGVector)
         case drag
+        case grid(last: CGPoint)
+        case slide(start: CGFloat)
+        /// Swiping in from the side of the page: back, or forward from the far side.
+        case edge(start: CGFloat, forward: Bool)
     }
+    private var trackpadSlide: CGFloat?
+    static let edgeReach: CGFloat = 22, edgeCommit: CGFloat = 70
     private var touch: Touch?
+    private var origin: CGPoint?
     private var wantsDrag = false
     private var glide: Task<Void, Never>?
 
@@ -106,6 +126,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     func touchDown(_ point: CGPoint) {
         glide?.cancel()
         wantsDrag = false
+        origin = point
         onTouch()
         if chrome.covers(point) {
             let action = chrome.action(at: point)
@@ -123,9 +144,30 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         switch touch {
         case .control(let action):
             chromeState.pressed = chrome.action(at: point) == action ? action : nil
+            if chromeState.tabs != nil, let origin, hypot(point.x - origin.x, point.y - origin.y) > 7 {
+                chromeState.pressed = nil
+                touch = .grid(last: point)
+            }
+            if action == .address, chromeState.draft == nil, let origin, abs(point.x - origin.x) > 7 {
+                chromeState.pressed = nil
+                touch = .slide(start: origin.x)
+                onSlide(point.x - origin.x, false)
+            }
+        case .slide(let start): onSlide(point.x - start, false)
+        case .edge(let start, let forward):
+            chromeState.edge = forward ? min(0, point.x - start) : max(0, point.x - start)
+        case .grid(let last):
+            onGrid(point.y - last.y)
+            touch = .grid(last: point)
         case .page(let start, _):
-            guard hypot(point.x - start.x, point.y - start.y) > 7 else { return }
-            if wantsDrag {
+            let dx = point.x - start.x
+            guard hypot(dx, point.y - start.y) > 7 else { return }
+            let sideways = abs(dx) > abs(point.y - start.y)
+            if sideways, dx > 0, start.x < layout.page.minX + Self.edgeReach, chromeState.canGoBack {
+                touch = .edge(start: start.x, forward: false)
+            } else if sideways, dx < 0, start.x > layout.page.maxX - Self.edgeReach, chromeState.canGoForward {
+                touch = .edge(start: start.x, forward: true)
+            } else if wantsDrag {
                 mouse(.leftMouseDown, start)
                 mouse(.leftMouseDragged, point)
                 touch = .drag
@@ -168,7 +210,13 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         case .drag:
             mouse(.leftMouseUp, point)
             Task { _ = await sendTouch("end", point) }
-        case nil: break
+        case .slide(let start): onSlide(point.x - start, true)
+        case .edge(_, let forward):
+            let far = abs(chromeState.edge) >= Self.edgeCommit
+            chromeState.edge = 0
+            Task { _ = await sendTouch("cancel", point) }
+            if far { onAction(forward ? .forward : .back) }
+        case .grid, nil: break
         }
         onChange()
     }
@@ -219,7 +267,21 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     /// A trackpad or wheel scroll over the glass.
     func scroll(with event: NSEvent, at point: CGPoint) {
         glide?.cancel()
-        guard layout.page.contains(point), chrome.keyboardTop.map({ point.y < $0 }) ?? true, let copy = event.cgEvent?.copy() else { return }
+        if chromeState.tabs != nil { return onGrid(event.scrollingDeltaY) }
+        // Two fingers sideways on the address bar do what a swipe does.
+        if event.phase == .began { trackpadSlide = chrome.action(at: point) == .address && chromeState.draft == nil ? 0 : nil }
+        if let moved = trackpadSlide {
+            let next = moved + event.scrollingDeltaX
+            if event.phase == .ended || event.phase == .cancelled {
+                trackpadSlide = nil
+                onSlide(next, true)
+            } else if event.phase == .changed || event.phase == .began {
+                trackpadSlide = next
+                onSlide(next, false)
+            }
+            return
+        }
+        guard !chromeState.blank, layout.page.contains(point), chrome.keyboardTop.map({ point.y < $0 }) ?? true, let copy = event.cgEvent?.copy() else { return }
         forward(copy, at: point)
         onChange()
     }
@@ -261,7 +323,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     override func mouseUp(with event: NSEvent) { touchUp(screenPoint(event), clicks: event.clickCount) }
     override func scrollWheel(with event: NSEvent) { scroll(with: event, at: screenPoint(event)) }
     override func rightMouseDown(with event: NSEvent) {
-        if layout.page.contains(screenPoint(event)) { site.rightMouseDown(with: event) }
+        if !chrome.covers(screenPoint(event)) { site.rightMouseDown(with: event) }
     }
 
     // MARK: Typing an address on the phone. Page fields get the Mac keyboard directly from WebKit.

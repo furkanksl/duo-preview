@@ -8,6 +8,7 @@ import AppKit
 struct ScreenChrome {
     enum Action: Hashable {
         case back, forward, reload, stop, address, newTab, restore
+        case tabs, done, select(Int), close(Int)
         case key(String), shift, plane(Plane), delete, enter, dismiss, previousField, nextField
     }
 
@@ -21,7 +22,29 @@ struct ScreenChrome {
         var extras: [String] = []
     }
 
+    /// A tab in the overview.
+    struct Card: Equatable {
+        let id: Int
+        let title: String
+        let picture: CGImage?
+        let current: Bool
+        static func == (a: Card, b: Card) -> Bool {
+            a.id == b.id && a.title == b.title && a.picture === b.picture && a.current == b.current
+        }
+    }
+
     struct State: Equatable {
+        /// The current tab has nothing loaded, so Safari shows its start page.
+        var blank = false
+        /// The tabs on either side, and how far a swipe has pulled the address bar towards one of them.
+        var before: String?
+        var after: String?
+        var slide: CGFloat = 0
+        /// How far a swipe has come in from the left of the page, or from the right if negative.
+        var edge: CGFloat = 0
+        /// The tab overview, or nil when it is closed.
+        var tabs: [Card]?
+        var tabScroll: CGFloat = 0
         var url = ""
         var loading = false
         var progress = 0.0
@@ -47,6 +70,9 @@ struct ScreenChrome {
     let layout: ScreenLayout
     let state: State
     private(set) var items: [Item] = []
+    /// How far the tab overview can scroll, and how far it has.
+    private(set) var overflow: CGFloat = 0
+    private(set) var scrolled: CGFloat = 0
 
     private let ink: NSColor
     private let dark: Bool
@@ -57,10 +83,12 @@ struct ScreenChrome {
         let rgb = state.background.usingColorSpace(.sRGB) ?? .white
         dark = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent < 0.5
         ink = dark ? .white : NSColor(white: 0.05, alpha: 1)
+        if state.tabs != nil { overview() } else if state.blank { blankPage() }
         if let neighbour = layout.neighbour { startPage(neighbour) }
         if let strip = layout.strip { side(strip, camera: layout.neighbour == nil) }
-        if let bar = layout.topBar { tabBar(bar) } else { bottomPill() }
+        if let bar = layout.topBar { tabBar(bar) } else if state.tabs == nil { bottomPill() }
         if state.keyboard != nil { keyboard() }
+        if state.edge != 0 { edgeArrow() }
     }
 
     func action(at point: CGPoint) -> Action? {
@@ -76,6 +104,7 @@ struct ScreenChrome {
 
     /// True where a touch belongs to the controls even if it misses a button.
     func covers(_ point: CGPoint) -> Bool {
+        if state.blank || state.tabs != nil { return true }
         if let top = keyboardTop, point.y >= top { return true }
         return !layout.page.contains(point) || action(at: point) != nil
     }
@@ -222,19 +251,19 @@ struct ScreenChrome {
         }
         guard state.keyboard == nil || strip.height > 500 else { return }
         let first: CGFloat = top + (short ? 98 : 115)
-        round(CGPoint(x: x, y: first), "chevron.left", .back, enabled: state.canGoBack)
-        if state.canGoForward {
-            round(CGPoint(x: x, y: first + (short ? 56 : 60)), "chevron.right", .forward)
+        if state.tabs == nil {
+            round(CGPoint(x: x, y: first), "chevron.left", .back, enabled: state.canGoBack)
+            if state.canGoForward {
+                round(CGPoint(x: x, y: first + (short ? 56 : 60)), "chevron.right", .forward)
+            }
         }
         guard state.keyboard == nil else { return }
         // New tab and tabs share one capsule at the foot of the strip.
         let foot = short ? CGRect(x: x - 24.5, y: 252, width: 49, height: 100)
             : CGRect(x: x - 24.5, y: strip.height - 134, width: 49, height: 101)
         let plus = CGRect(x: foot.minX, y: foot.minY, width: 49, height: 50)
-        add(foot) { _ in
-            me.glass(foot, radius: 24.5)
-            me.symbol("square.on.square", in: CGRect(x: foot.minX, y: foot.maxY - 50, width: 49, height: 50), size: 18)
-        }
+        add(foot) { _ in me.glass(foot, radius: 24.5) }
+        tabsButton(CGRect(x: foot.minX, y: foot.maxY - 50, width: 49, height: 50))
         add(plus, .newTab, slop: 0) { pressed in me.symbol("plus", in: plus, size: 20, color: pressed ? me.ink.withAlphaComponent(0.4) : nil) }
     }
 
@@ -276,10 +305,18 @@ struct ScreenChrome {
                         highlight: me.state.draftSelected && !empty, caret: !me.state.draftSelected && !empty, tail: true)
             } else {
                 me.symbol(icon, in: CGRect(x: rect.minX + 4, y: rect.minY, width: 44, height: rect.height), size: 16)
-                me.text(Self.shortAddress(me.state.url), in: rect.insetBy(dx: 52, dy: 0), size: 17)
+                let empty = me.state.url.isEmpty
+                let label = rect.insetBy(dx: 52, dy: 0).offsetBy(dx: me.state.slide, dy: 0)
+                NSGraphicsContext.saveGraphicsState()
+                if me.state.slide != 0 { NSBezierPath(rect: rect.insetBy(dx: 46, dy: 0)).addClip() }
+                me.text(empty ? "Search or enter website name" : Self.shortAddress(me.state.url), in: label,
+                        size: 17, color: empty ? me.ink.withAlphaComponent(0.4) : nil)
+                if me.state.slide > 0, let before = me.state.before { me.text(before, in: label.offsetBy(dx: -rect.width, dy: 0), size: 17) }
+                if me.state.slide < 0, let after = me.state.after { me.text(after, in: label.offsetBy(dx: rect.width, dy: 0), size: 17) }
+                NSGraphicsContext.restoreGraphicsState()
             }
         }
-        guard !editing else { return }
+        guard !editing, !state.url.isEmpty else { return }
         add(reload, state.loading ? .stop : .reload, slop: 0) { pressed in
             me.symbol(me.state.loading ? "xmark" : "arrow.clockwise", in: reload.offsetBy(dx: -3, dy: 0), size: 16,
                       color: pressed ? me.ink.withAlphaComponent(0.4) : nil)
@@ -288,7 +325,7 @@ struct ScreenChrome {
 
     private mutating func tabBar(_ bar: CGRect) {
         let me = self
-        if layout.minimised, state.draft == nil {
+        if layout.minimised, state.draft == nil, state.tabs == nil {
             let rect = CGRect(x: bar.midX - 130, y: 9, width: 260, height: 32)
             add(rect, .restore, slop: 10) { pressed in
                 me.text(Self.shortAddress(me.state.url), in: rect, size: 14, weight: .medium,
@@ -304,8 +341,8 @@ struct ScreenChrome {
         // The corners are deep, so the row starts and ends well inside them.
         let y: CGFloat = 20, height: CGFloat = 46
         let arrows = CGRect(x: 36, y: y, width: 92, height: height)
-        add(arrows) { _ in me.glass(arrows, radius: height / 2) }
-        for (offset, name, action, enabled) in [(0.0, "chevron.left", Action.back, state.canGoBack),
+        if state.tabs == nil { add(arrows) { _ in me.glass(arrows, radius: height / 2) } }
+        for (offset, name, action, enabled) in state.tabs != nil ? [] : [(0.0, "chevron.left", Action.back, state.canGoBack),
                                                  (46.0, "chevron.right", .forward, state.canGoForward)] {
             let rect = CGRect(x: arrows.minX + offset, y: y, width: 46, height: height)
             add(rect, enabled ? action : nil, slop: 0) { pressed in
@@ -314,20 +351,141 @@ struct ScreenChrome {
         }
         let tools = CGRect(x: bar.maxX - 36 - 92 - 92, y: y, width: 92, height: height)
         let plus = CGRect(x: tools.minX, y: y, width: 46, height: height)
-        add(tools) { _ in
-            me.glass(tools, radius: height / 2)
-            me.symbol("square.on.square", in: CGRect(x: tools.midX, y: y, width: 46, height: height), size: 17)
-        }
+        add(tools) { _ in me.glass(tools, radius: height / 2) }
+        tabsButton(CGRect(x: tools.midX, y: y, width: 46, height: height))
         add(plus, .newTab, slop: 0) { pressed in me.symbol("plus", in: plus, size: 19, color: pressed ? me.ink.withAlphaComponent(0.4) : nil) }
         let clock = bar.maxX - 78
         add(CGRect(x: clock - 42, y: y, width: 92, height: height)) { _ in
             me.text(me.state.time, in: CGRect(x: clock - 40, y: y, width: 44, height: height), size: 16, weight: .semibold)
             me.ring(CGPoint(x: clock + 26, y: y + 23), radius: 15)
         }
+        guard state.tabs == nil else { return }
         let left = arrows.maxX + 14, right = tools.minX - 14
         let width = min(520, right - left)
         let centre = min(max(bar.midX, left + width / 2), right - width / 2)
         addressField(CGRect(x: centre - width / 2, y: y, width: width, height: height), icon: "list.bullet")
+    }
+
+    /// Slides in with the finger and fills in once letting go will navigate.
+    private mutating func edgeArrow() {
+        let me = self, back = state.edge > 0
+        let reach = min(1, abs(state.edge) / PhoneScreen.edgeCommit)
+        let x = back ? layout.page.minX - 24 + reach * 56 : layout.page.maxX + 24 - reach * 56
+        let rect = CGRect(x: x - 22, y: seen.midY - 22, width: 44, height: 44)
+        add(rect) { _ in
+            me.glass(rect, radius: 22)
+            if reach == 1 { NSColor.systemBlue.setFill(); NSBezierPath(ovalIn: rect).fill() }
+            me.symbol(back ? "chevron.left" : "chevron.right", in: rect, size: 19, weight: .semibold,
+                      color: reach == 1 ? .white : me.ink.withAlphaComponent(0.35 + reach * 0.4))
+        }
+    }
+
+    /// How wide the address bar is, which is how far a swipe travels to the next tab.
+    var addressWidth: CGFloat { items.first { $0.action == .address }?.rect.width ?? 300 }
+
+    private mutating func tabsButton(_ rect: CGRect) {
+        let me = self, open = state.tabs != nil
+        add(rect, open ? .done : .tabs, slop: 0) { pressed in
+            me.symbol(open ? "checkmark" : "square.on.square", in: rect, size: 18, weight: open ? .medium : .regular,
+                      color: pressed ? me.ink.withAlphaComponent(0.4) : nil)
+        }
+    }
+
+    private var backdrop: NSColor { dark ? NSColor(white: 0.11, alpha: 1) : NSColor(white: 0.95, alpha: 1) }
+
+    /// The part of the page that is on the glass.
+    private var seen: CGRect { layout.page.intersection(CGRect(origin: .zero, size: layout.size)) }
+
+    private mutating func blankPage() {
+        let me = self, area = seen
+        let middle = (area.minY + (keyboardTop ?? area.maxY)) / 2
+        // Touching the page puts the keyboard away, as it does on a website.
+        add(area, state.draft == nil ? nil : .dismiss, slop: 0) { _ in
+            me.backdrop.setFill()
+            area.fill()
+            me.symbol("safari", in: CGRect(x: area.midX, y: middle - 22, width: 0, height: 0), size: 46, weight: .light, color: .gray)
+            me.text("Start Page", in: CGRect(x: area.minX, y: middle + 18, width: area.width, height: 24), size: 15, weight: .medium, color: .gray)
+        }
+    }
+
+    /// Every open tab as a card, scrolling under Safari's controls.
+    private mutating func overview() {
+        guard let cards = state.tabs else { return }
+        let me = self, area = seen, all = CGRect(origin: .zero, size: layout.size)
+        add(all, slop: 0) { _ in me.backdrop.setFill(); all.fill() }
+
+        let margin: CGFloat = area.width > 600 ? 40 : 18, gap: CGFloat = area.width > 600 ? 20 : 14
+        let columns = max(2, Int((area.width - margin * 2 + gap) / (area.width > 600 ? 215 : 190)))
+        let width = (area.width - margin * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let height = width * (layout.size.width > layout.size.height ? 0.8 : 1.25), caption: CGFloat = 30
+        let header: CGFloat = area.minY > 0 ? 44 : 64
+        let rows = (cards.count + columns - 1) / columns
+        overflow = max(0, header + CGFloat(rows) * (height + caption + gap) + 16 - area.height)
+        scrolled = min(overflow, max(0, state.tabScroll))
+        let top = area.minY + header - scrolled
+
+        let clipped: (@escaping () -> Void) -> Void = { draw in
+            NSGraphicsContext.saveGraphicsState()
+            area.clip()
+            draw()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        add(CGRect(x: area.minX, y: top - header, width: area.width, height: header)) { _ in
+            clipped {
+                me.text(cards.count == 1 ? "1 Tab" : "\(cards.count) Tabs",
+                        in: CGRect(x: area.minX, y: top - 40, width: area.width, height: 28), size: 20, weight: .bold)
+            }
+        }
+        for (index, card) in cards.enumerated() {
+            let rect = CGRect(x: area.minX + margin + CGFloat(index % columns) * (width + gap),
+                              y: top + CGFloat(index / columns) * (height + caption + gap), width: width, height: height)
+            let whole = CGRect(x: rect.minX, y: rect.minY, width: width, height: height + caption).intersection(area)
+            guard !whole.isEmpty else { continue }
+            add(whole, .select(card.id), slop: 0) { pressed in clipped { me.draw(card, in: rect, pressed: pressed) } }
+            let cross = CGRect(x: rect.maxX - 34, y: rect.minY + 6, width: 28, height: 28)
+            guard area.contains(CGPoint(x: cross.midX, y: cross.midY)) else { continue }
+            add(cross, .close(card.id), slop: 5) { pressed in
+                clipped {
+                    NSColor(white: pressed ? 0.45 : 0.2, alpha: 0.72).setFill()
+                    NSBezierPath(ovalIn: cross).fill()
+                    me.symbol("xmark", in: cross, size: 12, weight: .bold, color: .white)
+                }
+            }
+        }
+    }
+
+    private func draw(_ card: Card, in rect: CGRect, pressed: Bool) {
+        let path = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = .black.withAlphaComponent(dark ? 0.5 : 0.16)
+        shadow.shadowBlurRadius = 14
+        shadow.shadowOffset = CGSize(width: 0, height: -3)
+        shadow.set()
+        (dark && card.picture == nil ? NSColor(white: 0.2, alpha: 1) : .white).setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        if let picture = card.picture {
+            // Fill the card from the top of the page.
+            let scale = max(rect.width / CGFloat(picture.width), rect.height / CGFloat(picture.height))
+            let size = CGSize(width: CGFloat(picture.width) * scale, height: CGFloat(picture.height) * scale)
+            NSImage(cgImage: picture, size: size).draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.minY, width: size.width, height: size.height),
+                                                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            symbol("safari", in: rect, size: 34, weight: .light, color: .gray)
+        }
+        if pressed {
+            NSColor.black.withAlphaComponent(0.18).setFill()
+            rect.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let ring = NSBezierPath(roundedRect: rect.insetBy(dx: card.current ? -2 : 0.25, dy: card.current ? -2 : 0.25), xRadius: 17, yRadius: 17)
+        ring.lineWidth = card.current ? 3 : 0.5
+        (card.current ? NSColor.systemBlue : ink.withAlphaComponent(0.15)).setStroke()
+        ring.stroke()
+        text(card.title, in: CGRect(x: rect.minX + 4, y: rect.maxY + 5, width: rect.width - 8, height: 22), size: 13, weight: .medium)
     }
 
     private mutating func startPage(_ rect: CGRect) {

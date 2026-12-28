@@ -69,6 +69,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     func windowDidBecomeKey(_ notification: Notification) { if NSApplication.shared.isActive { simulator?.drive(false) } }
 
     @objc private func focusAddress() { toolbar?.focus() }
+    @objc private func newTab() { simulator?.newTab(); toolbar?.focus() }
+    @objc private func closeTab() { if let simulator { simulator.close(simulator.current) } }
+    @objc private func showTabs() { if let simulator { simulator.phone.chromeState.tabs == nil ? simulator.openOverview() : simulator.closeOverview() } }
+    @objc private func nextTab() { simulator?.step(1) }
+    @objc private func previousTab() { simulator?.step(-1) }
     @objc private func reload() { simulator?.reload() }
     @objc private func goBack() { simulator?.site.goBack() }
     @objc private func goForward() { simulator?.site.goForward() }
@@ -86,10 +91,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             holder.submenu = menu
             bar.addItem(holder)
         }
-        func item(_ title: String, _ action: Selector, _ key: String, mine: Bool = true, tag: Int = 0, option: Bool = false) -> NSMenuItem {
+        func item(_ title: String, _ action: Selector, _ key: String, mine: Bool = true, tag: Int = 0, option: Bool = false, shift: Bool = false) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             if mine { item.target = self }
             if option { item.keyEquivalentModifierMask = [.command, .option] }
+            if shift { item.keyEquivalentModifierMask = [.command, .shift] }
             item.tag = tag
             return item
         }
@@ -99,11 +105,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             item("Quit Duo Preview", #selector(NSApplication.terminate(_:)), "q", mine: false),
         ])
         menu("File", [
+            item("New Tab", #selector(newTab), "t"),
             item("Open Location…", #selector(focusAddress), "l"),
             item("Open Demo Page", #selector(demo), "d"),
             item("Save Screenshot", #selector(screenshot), "s"),
             .separator(),
-            item("Close", #selector(NSWindow.performClose(_:)), "w", mine: false),
+            item("Close Tab", #selector(closeTab), "w"),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "W", mine: false),
         ])
         menu("Edit", [
             item("Undo", Selector(("undo:")), "z", mine: false),
@@ -118,6 +126,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             item("Reload", #selector(reload), "r"),
             item("Back", #selector(goBack), "["),
             item("Forward", #selector(goForward), "]"),
+            .separator(),
+            item("Show All Tabs", #selector(showTabs), "\\", shift: true),
+            item("Next Tab", #selector(nextTab), "]", shift: true),
+            item("Previous Tab", #selector(previousTab), "[", shift: true),
         ])
         menu("Phone", [
             item("Closed", #selector(pose), "1", tag: 0),

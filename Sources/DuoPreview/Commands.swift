@@ -31,6 +31,27 @@ extension Simulator {
             try await Task.sleep(for: .milliseconds(80))
             try await waitForPage()
             return try json(state())
+        case ("tabs", 0): return try json(tabs.enumerated().map { index, tab in
+            ["tab": index + 1, "title": tab.title, "url": tab.address, "current": tab === current, "asleep": tab.view == nil] as [String: Any]
+        })
+        case ("tabs", 1):
+            guard ["show", "hide"].contains(arguments[0]) else { throw PreviewError("Choose show or hide.") }
+            arguments[0] == "show" ? openOverview() : closeOverview()
+            try await Task.sleep(for: .milliseconds(120))
+        case ("tab", 1), ("tab", 2):
+            switch (arguments[0], arguments.count) {
+            case ("new", 1): newTab()
+            case ("new", _):
+                _ = try Self.resolve(arguments[1])
+                newTab()
+                try load(arguments[1])
+            case ("close", let count): close(count == 1 ? current : try numbered(arguments[1]))
+            case (let number, 1): activate(try numbered(number))
+            default: throw PreviewError("Use tab <number>, tab new [url] or tab close [number].")
+            }
+            try await Task.sleep(for: .milliseconds(80))
+            try await waitForPage()
+            return try json(state())
         case ("reload", 0):
             reload()
             try await waitForPage()
@@ -75,7 +96,7 @@ extension Simulator {
             }
             guard let value, !(value is NSNull) else { return "null" }
             return try value as? String ?? json(value)
-        case ("console", 0): return logs.map { "[\($0["level"]!)] \($0["message"]!)" }.joined(separator: "\n")
+        case ("console", 0): return current.logs.map { "[\($0["level"]!)] \($0["message"]!)" }.joined(separator: "\n")
 
         case ("tap", 1):
             allowFocus()
@@ -122,6 +143,13 @@ extension Simulator {
             throw PreviewError("Unknown command or wrong number of arguments. Run duo help.")
         }
         return ""
+    }
+
+    private func numbered(_ text: String) throws -> Tab {
+        guard let number = Int(text), tabs.indices.contains(number - 1) else {
+            throw PreviewError("There is no tab \(text). There \(tabs.count == 1 ? "is 1 tab" : "are \(tabs.count) tabs").")
+        }
+        return tabs[number - 1]
     }
 
     private func locate(_ selector: String) async throws -> (x: Double, y: Double, covered: String?) {

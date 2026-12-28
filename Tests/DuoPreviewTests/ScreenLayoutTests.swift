@@ -50,6 +50,8 @@ func rejectsWhatIsNotAWebsite(_ typed: String) {
     let layout = ScreenLayout(display: .cover, landscape: false, split: false, minimised: false)
     var state = ScreenChrome.State()
     #expect(ScreenChrome(layout: layout, state: state).action(at: CGPoint(x: 190, y: 622)) == .address)
+    #expect(ScreenChrome(layout: layout, state: state).action(at: CGPoint(x: 340, y: 622)) == .address, "an empty tab has nothing to reload")
+    state.url = "https://example.com"
     #expect(ScreenChrome(layout: layout, state: state).action(at: CGPoint(x: 340, y: 622)) == .reload)
     #expect(!ScreenChrome(layout: layout, state: state).covers(CGPoint(x: 190, y: 300)))
     state.keyboard = .init()

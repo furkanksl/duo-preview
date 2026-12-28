@@ -62,6 +62,30 @@ struct PhoneTests {
         #expect(simulator.url == "duo://demo")
     }
 
+    @Test(arguments: [0.0, 180])
+    func pagesStopAtTheirEnds(_ angle: Double) async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        simulator.setAngle(angle, live: false)
+        try await simulator.waitForPose()
+        _ = try await simulator.site.evaluateJavaScript("document.body.innerHTML = '<div style=\"height:2000px\"></div>'; 1")
+        let phone = simulator.phone, middle = CGPoint(x: phone.layout.page.midX, y: 300)
+        func drag(_ dy: CGFloat) async throws -> Double {
+            phone.touchDown(middle)
+            for step in 1...12 {
+                phone.touchMoved(CGPoint(x: middle.x, y: middle.y + dy * CGFloat(step) / 12))
+                try await Task.sleep(for: .milliseconds(12))
+            }
+            phone.touchUp(CGPoint(x: middle.x, y: middle.y + dy))
+            try await Task.sleep(for: .seconds(1))
+            return try await simulator.site.evaluateJavaScript("scrollY") as? Double ?? .nan
+        }
+        #expect(try await drag(180) == 0)
+        #expect(try await drag(-180) > 100)
+        _ = try await drag(220)
+        #expect(try await drag(220) == 0)
+    }
+
     @Test func pageStateSurvivesFolding() async throws {
         let simulator = try await ready()
         defer { simulator.window.close() }

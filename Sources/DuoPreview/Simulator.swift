@@ -38,7 +38,14 @@ final class Simulator: NSObject {
     private(set) var notice: String?
 
     @ObservationIgnored let window: SimulatorWindow
-    @ObservationIgnored let site: WKWebView
+    @ObservationIgnored var tabs: [Tab]
+    @ObservationIgnored var current: Tab
+    @ObservationIgnored var lastTab = 1
+    @ObservationIgnored let configuration: WKWebViewConfiguration
+    /// Tabs kept running at once, the one on screen included.
+    static let liveTabs = 4
+    /// The page on screen. The current tab is always awake.
+    var site: WKWebView { current.view! }
     @ObservationIgnored let phone: PhoneScreen
     @ObservationIgnored let stage: StageView
     @ObservationIgnored let device: DeviceScene
@@ -51,9 +58,11 @@ final class Simulator: NSObject {
     @ObservationIgnored private var pitch = Spring(0)
     @ObservationIgnored private var glow: [Display: Spring] = [.cover: Spring(1), .inner: Spring(0)]
     @ObservationIgnored private(set) var display = Display.cover
-    @ObservationIgnored private var collapsed = false {
-        didSet {
-            guard collapsed != oldValue else { return }
+    private var collapsed: Bool {
+        get { current.collapsed }
+        set {
+            guard newValue != collapsed else { return }
+            current.collapsed = newValue
             site.callAsyncJavaScript("duoSite.setCollapsed(value)", arguments: ["value": collapsed], in: nil, in: SiteBridge.world)
         }
     }
@@ -61,18 +70,10 @@ final class Simulator: NSObject {
     @ObservationIgnored private var busyUntil: CFTimeInterval = 0
     @ObservationIgnored private var unsettled = true
     @ObservationIgnored private var lifting = false
-    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var keyMonitor: Any?
 
-    @ObservationIgnored private var requested: URL?
-    @ObservationIgnored private var navigation: WKNavigation?
-    @ObservationIgnored private(set) var navigationError: String?
-    @ObservationIgnored private var focusFrame: WKFrameInfo?
-    @ObservationIgnored private var focus: [String: Any] = [:]
     @ObservationIgnored private var focusAllowed: CFTimeInterval = 0
-    @ObservationIgnored private var viewportMeta: String?? = nil
-    @ObservationIgnored private(set) var logs: [[String: String]] = []
 
     init(assets: Assets) throws {
         let configuration = WKWebViewConfiguration()
@@ -85,17 +86,12 @@ final class Simulator: NSObject {
         content.addUserScript(WKUserScript(source: ConsoleBridge.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         content.addUserScript(WKUserScript(source: SiteBridge.source, injectionTime: .atDocumentStart, forMainFrameOnly: false,
                                            in: SiteBridge.world))
-        site = WKWebView(frame: .zero, configuration: configuration)
-        site.isInspectable = true
-        // Safari froze the OS version it reports at 18_7; Version/ carries the real release.
-        site.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
-            + "(KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1"
-        // The phone's 3x screen. There is no public setting for it, so fall back to the Mac's own scale.
-        let density = NSSelectorFromString("_setOverrideDeviceScaleFactor:")
-        if site.responds(to: density) {
-            typealias Setter = @convention(c) (AnyObject, Selector, CGFloat) -> Void
-            unsafeBitCast(site.method(for: density), to: Setter.self)(site, density, 3)
-        }
+        // As on iOS, a page may only open a tab in answer to a touch.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        self.configuration = configuration
+        let site = Self.makeSite(configuration)
+        current = Tab(id: 1, view: site, blank: false)
+        tabs = [current]
 
         device = try DeviceScene(model: assets.model)
         phone = PhoneScreen(site: site, layout: ScreenLayout(display: .cover, landscape: false, split: false, minimised: false))
@@ -142,13 +138,16 @@ final class Simulator: NSObject {
         phone.onTouch = { [weak self] in self?.touched() }
         phone.onChange = { [weak self] in self?.stir() }
         phone.onText = { [weak self] in self?.typeAddress($0) }
+        phone.onSlide = { [weak self] in self?.slide($0, ended: $1) }
+        phone.onGrid = { [weak self] dy in
+            guard let self else { return }
+            phone.chromeState.tabScroll = min(phone.chrome.overflow, max(0, phone.chrome.scrolled - dy))
+        }
         phone.onCommand = { [weak self] in self?.addressCommand($0) }
 
         content.add(self, contentWorld: SiteBridge.world, name: SiteBridge.message)
         content.add(self, contentWorld: .page, name: ConsoleBridge.message)
-        site.navigationDelegate = self
-        site.uiDelegate = self
-        observe()
+        adopt(current)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             self?.echo(event)
             return event
@@ -160,6 +159,27 @@ final class Simulator: NSObject {
         applyLayout()
         applyPose()
         _ = try load(Assets.demoAddress)
+    }
+
+    static func makeSite(_ configuration: WKWebViewConfiguration) -> WKWebView {
+        let site = WKWebView(frame: .zero, configuration: configuration)
+        site.isInspectable = true
+        // Safari froze the OS version it reports at 18_7; Version/ carries the real release.
+        site.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
+            + "(KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1"
+        // The phone's 3x screen. There is no public setting for it, so fall back to the Mac's own scale.
+        let density = NSSelectorFromString("_setOverrideDeviceScaleFactor:")
+        if site.responds(to: density) {
+            typealias Setter = @convention(c) (AnyObject, Selector, CGFloat) -> Void
+            unsafeBitCast(site.method(for: density), to: Setter.self)(site, density, 3)
+        }
+        // Pulling past the end of a page could leave it stuck there, with a gap above it.
+        let bounce = NSSelectorFromString("_setRubberBandingEnabled:")
+        if site.responds(to: bounce) {
+            typealias Setter = @convention(c) (AnyObject, Selector, UInt) -> Void
+            unsafeBitCast(site.method(for: bounce), to: Setter.self)(site, bounce, 0)
+        }
+        return site
     }
 
     // MARK: Pose
@@ -366,10 +386,10 @@ final class Simulator: NSObject {
     private func repaint() async -> Bool {
         let fresh = unsettled
         unsettled = false
-        let target = display, plan = phone.layout
-        guard let page = try? await Painter.snapshot(site, settled: fresh) else { return false }
-        // The phone may have switched displays or turned while WebKit was drawing.
-        guard target == display, plan == phone.layout else { unsettled = true; return true }
+        let target = display, plan = phone.layout, tab = current
+        guard let page = try? await screenPage(settled: fresh) else { return false }
+        // The phone may have switched displays, tabs or turned while WebKit was drawing.
+        guard target == display, plan == phone.layout, tab === current else { unsettled = true; return true }
         let texture = painter.paint(page, phone, on: target, turned: roll.value >= 0.5)
         if let texture {
             paints += 1
@@ -383,20 +403,42 @@ final class Simulator: NSObject {
         return texture != nil
     }
 
+    /// The page as it belongs on the glass. Safari's own screens cover it completely, so they skip the snapshot.
+    private func screenPage(settled: Bool) async throws -> CGImage {
+        if current.blank || phone.chromeState.tabs != nil { return Painter.empty }
+        return try await Painter.snapshot(site, settled: settled)
+    }
+
+    /// Everything the phone shows about a page, after switching to another one.
+    func showCurrent() {
+        phone.chromeState.keyboard = nil
+        phone.chromeState.draft = nil
+        phone.chromeState.slide = 0
+        phone.chromeState.edge = 0
+        phone.pan = 0
+        watchOcclusion()
+        applyLayout()
+        applyZoom()
+        configurePage()
+        publish()
+        unsettled = true
+        stir()
+    }
+
     // MARK: Page environment
 
     /// Without a viewport tag, Safari lays a page out 980 pixels wide and shrinks it to fit.
     private func applyZoom() {
         var zoom: CGFloat = 1
-        if case .some(.none) = viewportMeta { zoom = phone.layout.page.width / 980 }
+        if case .some(.none) = current.viewportMeta { zoom = phone.layout.page.width / 980 }
         if abs(site.pageZoom - zoom) > 0.0001 { site.pageZoom = zoom }
     }
 
-    private func configurePage() {
+    private func configurePage(_ tab: Tab? = nil) {
         let size = phone.layout.size
         var next: [String: Any] = ["width": size.width, "height": size.height, "pan": phone.pan, "keyboard": NSNull()]
         if let top = phone.chrome.keyboardTop, phone.chromeState.draft == nil { next["keyboard"] = top - phone.layout.page.minY }
-        site.callAsyncJavaScript("window.__duo?.configure(next)", arguments: ["next": next], in: nil, in: .page)
+        (tab ?? current).view?.callAsyncJavaScript("window.__duo?.configure(next)", arguments: ["next": next], in: nil, in: .page)
     }
 
     private func touched() {
@@ -407,7 +449,7 @@ final class Simulator: NSObject {
     // MARK: Keyboard
 
     private func showKeyboard() {
-        let mode = (focus["inputMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? focus["inputType"] as? String ?? "text"
+        let mode = (current.focus["inputMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? current.focus["inputType"] as? String ?? "text"
         var keyboard = ScreenChrome.Keyboard()
         switch mode {
         case "tel": keyboard.plane = .phone
@@ -417,10 +459,11 @@ final class Simulator: NSObject {
         case "url": keyboard.extras = ["/", ".com"]
         default: break
         }
-        keyboard.shift = focus["capital"] as? Bool ?? false
-        let hint = focus["returnKey"] as? String ?? ""
+        keyboard.shift = current.focus["capital"] as? Bool ?? false
+        let hint = current.focus["returnKey"] as? String ?? ""
         keyboard.returnLabel = !hint.isEmpty && hint != "enter" ? hint
-            : focus["search"] as? Bool == true ? "search" : focus["form"] as? Bool == true ? "go" : "return"
+            : current.focus["search"] as? Bool == true ? "search" : current.focus["form"] as? Bool == true ? "go" : "return"
+        guard phone.chromeState.tabs == nil else { return }
         phone.chromeState.draft = nil
         phone.chromeState.keyboard = keyboard
         Task { await revealFocus() }
@@ -429,7 +472,7 @@ final class Simulator: NSObject {
     private func revealFocus() async {
         guard let top = phone.chrome.keyboardTop, phone.chromeState.draft == nil else { return }
         let need = try? await site.callAsyncJavaScript("return duoSite.reveal(visible)", arguments: ["visible": top - phone.layout.page.minY],
-                                                       in: focusFrame, contentWorld: SiteBridge.world) as? Double
+                                                       in: current.focusFrame, contentWorld: SiteBridge.world) as? Double
         phone.pan = min(phone.layout.size.height - top, need ?? 0)
         configurePage()
         stir()
@@ -440,10 +483,10 @@ final class Simulator: NSObject {
         phone.chromeState.keyboard = nil
         phone.chromeState.draft = nil
         phone.pan = 0
-        if focus["focused"] as? Bool == true {
-            site.callAsyncJavaScript("duoSite.dismiss()", in: focusFrame, in: SiteBridge.world)
+        if current.focus["focused"] as? Bool == true {
+            site.callAsyncJavaScript("duoSite.dismiss()", in: current.focusFrame, in: SiteBridge.world)
         }
-        focus = [:]
+        current.focus = [:]
         configurePage()
     }
 
@@ -475,14 +518,18 @@ final class Simulator: NSObject {
         case .stop: site.stopLoading()
         case .restore: collapsed = false; applyLayout()
         case .address: beginAddress(url)
-        case .newTab: beginAddress("")
+        case .newTab: newTab(); beginAddress("")
+        case .tabs: openOverview()
+        case .done: closeOverview()
+        case .select(let id): if let tab = tabs.first(where: { $0.id == id }) { activate(tab) }
+        case .close(let id): if let tab = tabs.first(where: { $0.id == id }) { close(tab) }
         case .shift: phone.chromeState.keyboard?.shift.toggle()
         case .plane(let plane): phone.chromeState.keyboard?.plane = plane; phone.chromeState.keyboard?.shift = false
         case .dismiss: dismissKeyboard()
         case .previousField, .nextField:
             focusAllowed = CACurrentMediaTime() + 1.5
             let step = action == .nextField ? 1 : -1
-            site.callAsyncJavaScript("duoSite.step(step)", arguments: ["step": step], in: focusFrame, in: SiteBridge.world)
+            site.callAsyncJavaScript("duoSite.step(step)", arguments: ["step": step], in: current.focusFrame, in: SiteBridge.world)
         case .key(let key):
             if phone.chromeState.draft != nil { typeAddress(key) } else { pageKey(key) }
             phone.chromeState.keyboard?.shift = false
@@ -502,7 +549,7 @@ final class Simulator: NSObject {
 
     func type(_ key: String, isText: Bool) async throws {
         _ = try await site.callAsyncJavaScript("duoSite.key(key, isText)", arguments: ["key": key, "isText": isText],
-                                               in: focusFrame, contentWorld: SiteBridge.world)
+                                               in: current.focusFrame, contentWorld: SiteBridge.world)
         stir()
     }
 
@@ -562,12 +609,13 @@ final class Simulator: NSObject {
     @discardableResult
     func load(_ address: String) throws -> WKNavigation? {
         let url = try Self.resolve(address)
-        requested = url
-        navigationError = nil
-        logs = []
-        navigation = site.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 25))
+        closeOverview()
+        current.requested = url
+        current.navigationError = nil
+        current.logs = []
+        current.navigation = site.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 25))
         publish()
-        return navigation
+        return current.navigation
     }
 
     func open(_ address: String) {
@@ -575,16 +623,17 @@ final class Simulator: NSObject {
     }
 
     func reload() {
-        if let requested, navigationError != nil { open(requested.absoluteString) } else { navigation = site.reload(); publish() }
+        guard !current.blank else { return }
+        if let requested = current.requested, current.navigationError != nil { open(requested.absoluteString) } else { current.navigation = site.reload(); publish() }
     }
 
     func waitForPage(_ limit: Duration = .seconds(25)) async throws {
         let deadline = ContinuousClock.now + limit
-        while navigation != nil {
+        while current.navigation != nil {
             guard ContinuousClock.now < deadline else { throw PreviewError("Timed out waiting for the page to load.") }
             try await Task.sleep(for: .milliseconds(20))
         }
-        if let navigationError { throw PreviewError(navigationError) }
+        if let error = current.navigationError { throw PreviewError(error) }
     }
 
     func waitForPose() async throws {
@@ -604,30 +653,24 @@ final class Simulator: NSObject {
         }
     }
 
-    private func observe() {
-        func watch<Value>(_ key: KeyPath<WKWebView, Value>) {
-            observations.append(site.observe(key) { [weak self] _, _ in Task { @MainActor in self?.publish() } })
-        }
-        watch(\.url)
-        watch(\.title)
-        watch(\.canGoBack)
-        watch(\.canGoForward)
-        watch(\.estimatedProgress)
-        watch(\.underPageBackgroundColor)
-    }
-
-    private func publish() {
-        let current = navigation != nil || navigationError != nil ? requested ?? site.url : site.url
-        url = current.map { Assets.isDemo($0) ? Assets.demoAddress : $0.absoluteString } ?? ""
-        title = site.title ?? ""
-        loading = navigation != nil
+    func publish() {
+        url = current.address
+        title = current.blank ? "" : site.title ?? ""
+        loading = current.navigation != nil
         (canGoBack, canGoForward) = (site.canGoBack, site.canGoForward)
         var state = phone.chromeState
         state.url = url
         state.loading = loading
         state.progress = site.estimatedProgress
         (state.canGoBack, state.canGoForward) = (canGoBack, canGoForward)
-        state.background = site.underPageBackgroundColor ?? .white
+        state.background = current.blank ? NSColor(white: 0.95, alpha: 1) : site.underPageBackgroundColor ?? .white
+        state.blank = current.blank
+        if state.tabs != nil { state.tabs = cards() }
+        let index = tabs.firstIndex { $0 === current } ?? 0
+        func label(_ tab: Tab) -> String { tab.blank ? tab.title : ScreenChrome.shortAddress(tab.address) }
+        state.before = index > 0 ? label(tabs[index - 1]) : nil
+        // Past the last tab, Safari offers a new one.
+        state.after = index + 1 < tabs.count ? label(tabs[index + 1]) : current.blank ? nil : "New Tab"
         phone.chromeState = state
     }
 
@@ -637,7 +680,8 @@ final class Simulator: NSObject {
 
     func capture(_ shot: Shot) async throws -> Data {
         try? await waitForPose()
-        let page = try await Painter.snapshot(site, settled: true)
+        if shot == .website, current.blank { throw PreviewError("This tab is empty. Open a website first.") }
+        let page = shot == .website ? try await Painter.snapshot(site, settled: true) : try await screenPage(settled: true)
         let image: CGImage
         switch shot {
         case .website:
@@ -711,21 +755,27 @@ final class Simulator: NSObject {
             "orientation": phone.layout.size.width > phone.layout.size.height ? "landscape" : "portrait",
             "yaw": Double(yaw.target), "pitch": Double(pitch.target), "toolbar": collapsed ? "minimised" : "expanded",
             "viewport": ["width": phone.layout.viewport.width, "height": phone.layout.viewport.height],
-            "keyboard": phone.chromeState.keyboard != nil, "focused": focus["focused"] as? Bool ?? false,
+            "tab": (tabs.firstIndex { $0 === current } ?? 0) + 1, "tabs": tabs.count,
+            "keyboard": phone.chromeState.keyboard != nil, "focused": current.focus["focused"] as? Bool ?? false,
         ]
         if let top = phone.chrome.keyboardTop { result["visibleHeight"] = top - phone.layout.page.minY }
-        if let kind = focus["inputType"] as? String, !kind.isEmpty { result["inputType"] = kind }
-        if case .some(.none) = viewportMeta { result["warning"] = "No viewport meta tag: Safari lays this page out 980px wide." }
-        if let navigationError { result["error"] = navigationError }
+        if let kind = current.focus["inputType"] as? String, !kind.isEmpty { result["inputType"] = kind }
+        if case .some(.none) = current.viewportMeta { result["warning"] = "No viewport meta tag: Safari lays this page out 980px wide." }
+        if let navigationError = current.navigationError { result["error"] = navigationError }
         return result
     }
 
     func setToolbar(minimised: Bool) { collapsed = minimised; applyLayout() }
-    func allowFocus() { drive(true); touched() }
+    func allowFocus() { closeOverview(); drive(true); touched() }
 
     /// A terminal has taken over: keep the page running even if the window is covered or in the background.
     func drive(_ on: Bool) {
         window.driven = on
+        watchOcclusion()
+    }
+
+    func watchOcclusion() {
+        let on = window.driven
         let detection = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
         guard site.responds(to: detection) else { return }
         typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
@@ -737,29 +787,30 @@ final class Simulator: NSObject {
 
 extension Simulator: WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any] else { return }
+        guard let body = message.body as? [String: Any], let tab = tab(message.webView) else { return }
         if message.name == ConsoleBridge.message {
-            logs.append(["level": body["level"] as? String ?? "log", "message": body["message"] as? String ?? ""])
-            if logs.count > 500 { logs.removeFirst(logs.count - 500) }
+            tab.logs.append(["level": body["level"] as? String ?? "log", "message": body["message"] as? String ?? ""])
+            if tab.logs.count > 500 { tab.logs.removeFirst(tab.logs.count - 500) }
             return
         }
         switch body["type"] as? String {
         case "focus":
             let focused = body["focused"] as? Bool == true
             // A frame losing focus must not close the keyboard that another one just opened.
-            if !focused, body["frame"] as? String != focus["frame"] as? String { return }
-            focus = body
-            focusFrame = focused ? message.frameInfo : nil
+            if !focused, body["frame"] as? String != tab.focus["frame"] as? String { return }
+            tab.focus = body
+            tab.focusFrame = focused ? message.frameInfo : nil
+            guard tab === current else { return }
             // iOS ignores focus a page takes for itself; the keyboard only answers a person.
             if focused, CACurrentMediaTime() < focusAllowed || phone.chromeState.keyboard != nil { showKeyboard() }
             else if !focused, phone.chromeState.draft == nil { dismissKeyboard() }
         case "scroll" where message.frameInfo.isMainFrame:
-            guard phone.chromeState.keyboard == nil else { return }
+            guard tab === current, phone.chromeState.keyboard == nil else { return }
             collapsed = body["collapsed"] as? Bool ?? false
             applyLayout()
         case "meta" where message.frameInfo.isMainFrame:
-            viewportMeta = .some(body["viewport"] as? String)
-            applyZoom()
+            tab.viewportMeta = .some(body["viewport"] as? String)
+            if tab === current { applyZoom() }
         default: break
         }
     }
@@ -768,16 +819,25 @@ extension Simulator: WKScriptMessageHandler {
 // MARK: - WebKit
 
 extension Simulator: WKNavigationDelegate, WKUIDelegate {
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation current: WKNavigation!) {
-        navigation = current
-        navigationError = nil
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation started: WKNavigation!) {
+        guard let tab = tab(webView) else { return }
+        tab.navigation = started
+        tab.navigationError = nil
         publish()
     }
 
     func webView(_ webView: WKWebView, didCommit current: WKNavigation!) {
-        focus = [:]
-        focusFrame = nil
-        viewportMeta = nil
+        guard let tab = tab(webView) else { return }
+        tab.focus = [:]
+        tab.focusFrame = nil
+        tab.viewportMeta = nil
+        tab.blank = false
+        guard tab === current else {
+            tab.collapsed = false
+            configurePage(tab)
+            return
+        }
+        publish()
         phone.chromeState.keyboard = nil
         phone.chromeState.draft = nil
         phone.pan = 0
@@ -787,37 +847,46 @@ extension Simulator: WKNavigationDelegate, WKUIDelegate {
         stir()
     }
 
-    func webView(_ webView: WKWebView, didFinish current: WKNavigation!) {
-        guard navigation === current || navigation == nil else { return }
-        navigation = nil
-        requested = nil
+    func webView(_ webView: WKWebView, didFinish finished: WKNavigation!) {
+        guard let tab = tab(webView), tab.navigation === finished || tab.navigation == nil else { return }
+        tab.navigation = nil
+        tab.requested = nil
         publish()
         stir()
     }
 
-    func webView(_ webView: WKWebView, didFail current: WKNavigation!, withError error: any Error) { fail(current, error) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation current: WKNavigation!, withError error: any Error) { fail(current, error) }
+    func webView(_ webView: WKWebView, didFail failed: WKNavigation!, withError error: any Error) { fail(webView, failed, error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation failed: WKNavigation!, withError error: any Error) { fail(webView, failed, error) }
 
-    private func fail(_ current: WKNavigation?, _ error: any Error) {
-        guard navigation === current else { return }
-        navigation = nil
+    private func fail(_ webView: WKWebView, _ failed: WKNavigation?, _ error: any Error) {
+        guard let tab = tab(webView), tab.navigation === failed else { return }
+        tab.navigation = nil
         if (error as NSError).code != NSURLErrorCancelled {
-            navigationError = error.localizedDescription
-            show(error.localizedDescription)
+            tab.navigationError = error.localizedDescription
+            if tab === current { show(error.localizedDescription) }
         }
         publish()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let tab = tab(webView) else { return }
+        guard tab === current else { return tab.sleep() }
         show("The page stopped responding and was reloaded.")
-        site.reload()
+        webView.reload()
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if action.targetFrame == nil { webView.load(action.request) }
-        return nil
+        guard let opener = tab(webView) else { return nil }
+        // WebKit loads the page itself, and needs this configuration to connect the tab to the one that opened it.
+        let site = Self.makeSite(configuration)
+        let tab = insert(site, blank: false, after: opener)
+        tab.requested = action.request.url
+        activate(tab)
+        return site
     }
+
+    func webViewDidClose(_ webView: WKWebView) { if let tab = tab(webView) { close(tab) } }
 
     private func alert(_ message: String, cancel: Bool = false) -> NSAlert {
         let alert = NSAlert()

@@ -25,6 +25,10 @@ python3 scripts/prepare-model.py   # once, downloads Apple's model
 | Scroll | Two fingers, or drag and flick like a finger |
 | Type | Tap a field, then use the on-screen keys or your Mac's keyboard |
 | Go somewhere | ⌘L, or tap the address on the phone. `localhost:3000` and `:3000` both work |
+| Open a tab | `+` on the phone, or ⌘T. Links that open a new window get their own tab |
+| See all tabs | The squares button on the phone, or ⇧⌘\. Tap a card to switch, × to close |
+| Switch tabs | Swipe the address bar sideways, or ⇧⌘[ and ⇧⌘]. Swiping past the last tab opens a new one |
+| Go back or forward | Swipe in from the left or right edge of the page, or use the arrows |
 | Inspect | Right-click the page when the phone is flat, or use Safari's Develop menu |
 | Save a screenshot | ⌘S, to the Desktop |
 
@@ -51,6 +55,7 @@ These match the sizes Apple published for [Safari 27.1](https://webkit.org/blog/
 ./dist/duo inspect                    # elements, selectors and positions as JSON
 ./dist/duo tap '#email'
 ./dist/duo type 'me@example.com'
+./dist/duo tab new localhost:3000/cart   # then: tabs, tab 1, tab close 2
 ./dist/duo pose book
 ./dist/duo screenshot phone.png       # the phone; --screen for the display, --website for the page
 ./dist/duo console                    # logs and errors from the page
@@ -63,6 +68,8 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 - The engine is your Mac's WebKit, not iOS's.
 - `(pointer: coarse)` and `(hover: none)` media queries report a Mac. Touch events are simulated, one finger at a time, and are not trusted events.
 - The Device Posture and Viewport Segments APIs are absent. On the phone they are off by default.
+- The four most recent tabs keep running. Older ones sleep to save memory and reload when you return, losing unsaved form text.
+- Pages stop dead at the top and bottom instead of bouncing.
 - The second window in Split is a placeholder.
 - The status bar, the exact keyboard sizes and Safari's inner-display bar are drawn from reference images and may differ in detail.
 

@@ -23,6 +23,14 @@ final class Painter {
         display == .cover ? CGSize(width: 466, height: 678) : CGSize(width: 951, height: 669)
     }
 
+    /// Stands in for the page while something covers it.
+    static let empty: CGImage = {
+        let pixel = context(1, 1)!
+        pixel.setFillColor(.white)
+        pixel.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel.makeImage()!
+    }()
+
     static func snapshot(_ site: WKWebView, settled: Bool) async throws -> CGImage {
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = settled

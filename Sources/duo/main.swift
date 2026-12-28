@@ -10,6 +10,9 @@ The app starts in the background if it isn't running. Coordinates are CSS pixels
 Page
   open <url>                       Load a site, localhost:3000, :3000 or duo://demo
   back | forward | reload
+  tabs                             Open tabs as JSON; tabs show|hide for Safari's overview
+  tab <number>                     Switch to a tab
+  tab new [url] | tab close [number]
   wait [selector]                  Wait for loading to finish, or for an element to appear
   state                            URL, pose, viewport and keyboard as JSON
   inspect                          Interactive elements with selectors and positions as JSON
