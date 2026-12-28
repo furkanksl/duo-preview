@@ -11,6 +11,12 @@ final class StageView: SCNView {
     var onPinch: (CGFloat) -> Void = { _ in }
     var onResize: () -> Void = {}
     private var touching = false
+    private var turning = false
+
+    /// The view runs under the transparent title bar, which should still behave like one.
+    private func inTitleBar(_ event: NSEvent) -> Bool {
+        window.map { event.locationInWindow.y >= $0.contentLayoutRect.maxY } ?? false
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// Touching or turning the phone must not take keyboard focus from the page.
@@ -21,23 +27,37 @@ final class StageView: SCNView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if let point = hitGlass(convert(event.locationInWindow, from: nil)) {
+        (touching, turning) = (false, false)
+        if inTitleBar(event) {
+            if event.clickCount == 2 { titleBarDoubleClick() } else { window?.performDrag(with: event) }
+        } else if let point = hitGlass(convert(event.locationInWindow, from: nil)) {
             touching = true
             phone?.touchDown(point)
-        } else if event.clickCount == 2 {
-            onReset()
+        } else {
+            turning = true
+            if event.clickCount == 2 { onReset() }
+        }
+    }
+
+    /// Follows the choice in System Settings, as other windows do.
+    private func titleBarDoubleClick() {
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "None": break
+        case "Minimize": window?.performMiniaturize(nil)
+        default: window?.performZoom(nil)
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
         if touching {
             if let point = hitGlass(convert(event.locationInWindow, from: nil)) { phone?.touchMoved(point) }
-        } else {
+        } else if turning {
             onOrbit(event.deltaX, event.deltaY)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
+        turning = false
         guard touching else { return }
         touching = false
         phone?.touchUp(hitGlass(convert(event.locationInWindow, from: nil)) ?? CGPoint(x: -100, y: -100), clicks: event.clickCount)

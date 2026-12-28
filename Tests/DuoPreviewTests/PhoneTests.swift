@@ -44,6 +44,32 @@ struct PhoneTests {
         #expect(hit[2] as? Bool == true)
     }
 
+    @Test func onlyTheBackdropTurnsThePhone() async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        let window = simulator.window, stage = simulator.stage
+        func drag(from start: CGPoint) throws {
+            for (type, dx) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 40), (.leftMouseUp, 40)] {
+                let cg = try #require(CGEvent(mouseEventSource: nil, mouseType: type == .leftMouseDown ? .leftMouseDown : type == .leftMouseUp ? .leftMouseUp : .leftMouseDragged,
+                                              mouseCursorPosition: .zero, mouseButton: .left))
+                cg.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))
+                // Events made this way have no window, so their location is read as a window position.
+                cg.location = CGPoint(x: start.x + dx, y: (NSScreen.screens.first?.frame.height ?? 0) - start.y)
+                let event = try #require(NSEvent(cgEvent: cg))
+                switch type {
+                case .leftMouseDown: stage.mouseDown(with: event)
+                case .leftMouseDragged: stage.mouseDragged(with: event)
+                default: stage.mouseUp(with: event)
+                }
+            }
+        }
+        #expect(window.contentLayoutRect.maxY < window.frame.height, "there is a title bar over the stage")
+        try drag(from: CGPoint(x: 300, y: window.contentLayoutRect.maxY + 8))
+        #expect(!simulator.orbited)
+        try drag(from: CGPoint(x: 20, y: 300))
+        #expect(simulator.orbited)
+    }
+
     @Test func addressIsTypedOnThePhone() async throws {
         let simulator = try await ready()
         defer { simulator.window.close() }
