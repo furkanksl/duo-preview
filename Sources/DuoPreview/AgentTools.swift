@@ -116,7 +116,7 @@ final class AgentSettings {
 }
 
 struct SettingsView: View {
-    @State var settings: AgentSettings
+    let settings: AgentSettings
     private let line = #"export PATH="$HOME/.local/bin:$PATH""#
 
     var body: some View {

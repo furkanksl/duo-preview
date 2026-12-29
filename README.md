@@ -6,16 +6,22 @@ It is a small native app (SceneKit and WebKit). It does not use Xcode's simulato
 
 This is an unofficial project. It is not affiliated with, sponsored by or endorsed by Apple. iPhone and Safari are trademarks of Apple Inc.
 
-## Run
+## Install
 
-Needs macOS 26 or later and Xcode's command line tools.
+You need macOS 26 or later and Apple's command line tools with Swift 6.2 or later. If you don't have the tools, run `xcode-select --install`. The full Xcode app works too, but isn't required.
 
 ```sh
-python3 scripts/prepare-model.py   # once, downloads Apple's models
-./scripts/run
+git clone https://github.com/furkanksl/duo-preview.git
+cd duo-preview
+python3 scripts/prepare-model.py   # once, downloads the phone models from Apple
+./scripts/run                      # builds the app and opens it
 ```
 
-`./scripts/build` builds without opening. The results are `dist/Duo Preview.app` and `dist/duo`.
+The app is `dist/Duo Preview.app`. You can move it to your Applications folder and open it from there.
+
+To let Claude Code or Codex use it, open **Settings** (⌘,) in the app and choose **Install All**.
+
+To update, run `git pull` and then `./scripts/run` again. `./scripts/build` builds without opening the app.
 
 ## Use
 
