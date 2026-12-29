@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a63b8"/><stop offset="1" stop-color="#1d2452"/></linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffdca6"/><stop offset="1" stop-color="#f79a6b"/></linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ee8560"/><stop offset="1" stop-color="#ffc98d"/></linearGradient>
+    <clipPath id="l"><path d="M508 338 L508 686 L282 741 Q246 750 246 713 L246 311 Q246 274 282 283 Z"/></clipPath>
+    <clipPath id="r"><path d="M516 338 L516 686 L742 741 Q778 750 778 713 L778 311 Q778 274 742 283 Z"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <!-- The two halves, open like a book: metal edge, then black border -->
+  <path d="M512 281 L757 221 Q838 203 838 285 L838 739 Q838 821 757 803 L512 743 L267 803 Q186 821 186 739 L186 285 Q186 203 267 221 Z" fill="#dfe4f2"/>
+  <path d="M512 297 L758 237 Q822 222 822 287 L822 737 Q822 802 758 787 L512 727 L266 787 Q202 802 202 737 L202 287 Q202 222 266 237 Z" fill="#0d1026"/>
+  <!-- One page running across the fold -->
+  <g clip-path="url(#l)">
+    <rect x="240" y="260" width="268" height="500" fill="url(#left)"/>
+    <circle cx="512" cy="500" r="104" fill="#fff4dc"/>
+    <path d="M240 580 Q360 500 512 586 L512 760 L240 760 Z" fill="#e2566b"/>
+    <path d="M240 670 Q390 580 512 632 L512 760 L240 760 Z" fill="#7d2f63"/>
+  </g>
+  <g clip-path="url(#r)">
+    <rect x="516" y="260" width="268" height="500" fill="url(#right)"/>
+    <circle cx="512" cy="500" r="104" fill="#ffe7bf"/>
+    <path d="M512 586 Q660 520 784 600 L784 760 L512 760 Z" fill="#cf4a63"/>
+    <path d="M512 632 Q650 600 784 676 L784 760 L512 760 Z" fill="#6c2858"/>
+  </g>
+  <!-- Address bar -->
+  <path d="M302 338 L452 372" stroke="#fff" stroke-width="32" stroke-linecap="round"/>
+</svg>

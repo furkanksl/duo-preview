@@ -4,6 +4,8 @@ An iPhone Duo or iPhone 13 on your Mac for testing websites. The Duo folds Apple
 
 It is a small native app (SceneKit and WebKit). It does not use Xcode's simulator.
 
+This is an unofficial project. It is not affiliated with, sponsored by or endorsed by Apple. iPhone and Safari are trademarks of Apple Inc.
+
 ## Run
 
 Needs macOS 26 or later and Xcode's command line tools.
@@ -97,4 +99,10 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 
 `xcrun swift test` checks the viewports, touch mapping on both phones, address handling, and the app end to end. It briefly opens windows behind your others.
 
-The hinge geometry is adapted from [Doan Labs' Duo](https://github.com/doan-labs/duo) (MIT, see `vendor/`). The phone models belong to Apple and are not redistributed.
+## License
+
+[MIT](LICENSE). The hinge geometry is adapted from [Doan Labs' Duo](https://github.com/doan-labs/duo) (also MIT, see `vendor/`).
+
+The phone models belong to Apple and are not covered by this license. They are not in this repository; `scripts/prepare-model.py` downloads them from Apple to your Mac. A built app contains them, so share the source rather than the app.
+
+The app icon is drawn in `scripts/AppIcon.svg`; run `scripts/make-icon` after changing it.
