@@ -74,6 +74,8 @@ On its side, `env(safe-area-inset-*)` gives 20 at the bottom, and 47 left and ri
 ./dist/duo console                    # logs and errors from the page
 ```
 
+`./scripts/install-agent-tools` puts `duo` on your PATH and links the skill in `skills/duo-preview` for Claude Code and Codex, so agents working in any project can find and use it.
+
 Run `./dist/duo help` for everything. Failures print a reason and exit with a non-zero status.
 
 ## Differences from a real phone

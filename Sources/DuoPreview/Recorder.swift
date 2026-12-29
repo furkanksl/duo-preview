@@ -81,6 +81,13 @@ final class Recorder: @unchecked Sendable {
         guard writer.startWriting() else { throw writer.error ?? PreviewError("Could not start recording.") }
     }
 
+    /// Carries on with another phone, in the same film.
+    @MainActor
+    func follow(_ scene: SCNScene, _ camera: SCNNode) {
+        nonisolated(unsafe) let (scene, camera) = (scene, camera)
+        queue.async { [self] in (renderer.scene, renderer.pointOfView) = (scene, camera) }
+    }
+
     /// Films the scene as it is now. Falls behind gracefully: a frame is skipped if two are still being drawn.
     @MainActor
     func film(at time: CFTimeInterval, always: Bool = false) {
@@ -149,8 +156,7 @@ extension Simulator {
         guard FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path, isDirectory: &folder), folder.boolValue else {
             throw PreviewError("The folder for the recording doesn't exist.")
         }
-        let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        device.filmCamera(StageBackdrop.picture(dark: dark))
+        device.filmCamera(filmBackdrop)
         let recorder = try Recorder(scene: device.scene, camera: device.film, device: metal, file: file)
         self.recorder = recorder
         recording = .now
@@ -166,6 +172,10 @@ extension Simulator {
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
+    }
+
+    var filmBackdrop: CGImage {
+        StageBackdrop.picture(dark: window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     }
 
     /// Films what is on the glass now. While the phone moves, its own steps do this.

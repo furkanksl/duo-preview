@@ -71,7 +71,9 @@ struct IPhone13Tests {
         #expect(try await value("getComputedStyle(document.body).outlineOffset") == "20px")
 
         try simulator.startRecording(to: FileManager.default.temporaryDirectory.appending(path: "thirteen-\(UUID().uuidString).mp4"))
-        #expect(await !run("device", "duo").ok, "not while recording")
+        #expect(await run("device", "duo").ok)
+        #expect(simulator.recorder != nil, "the film should carry on")
+        #expect(await run("device", "iphone-13").ok)
         try FileManager.default.removeItem(at: try await simulator.stopRecording())
 
         #expect(await run("device", "duo").ok)

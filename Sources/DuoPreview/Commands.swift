@@ -149,9 +149,13 @@ extension Simulator {
             return arguments[1]
         case ("record", 1) where arguments[0] == "start":
             try startRecording()
+            await repaint()
+            film()
         case ("record", 2) where arguments[0] == "start":
             guard arguments[1].hasPrefix("/"), arguments[1].lowercased().hasSuffix(".mp4") else { throw PreviewError("Give a file name ending in .mp4.") }
             try startRecording(to: URL(fileURLWithPath: arguments[1]))
+            await repaint()
+            film()
         case ("record", 1) where arguments[0] == "stop":
             return try await stopRecording().path
         case ("stats", 0): return try json(["frames": frames, "paints": paints])

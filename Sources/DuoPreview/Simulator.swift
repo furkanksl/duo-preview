@@ -200,7 +200,6 @@ final class Simulator: NSObject {
     /// Puts another phone on the stage, with the same tabs and held the same way round.
     func use(_ next: Model) throws {
         guard next != model else { return }
-        guard recorder == nil else { throw PreviewError("Stop the recording before changing phones.") }
         let device = try DeviceScene(next, file: assets.file(for: next))
         dismissKeyboard()
         turned = layout.size.width > layout.size.height
@@ -220,6 +219,14 @@ final class Simulator: NSObject {
         applyLayout()
         publish()
         unsettled = true
+        if let recorder {
+            device.filmCamera(filmBackdrop)
+            // The new glass is black until the page is on it, so stay with the old phone until then.
+            Task {
+                await repaint()
+                if device === self.device { recorder.follow(device.scene, device.film) }
+            }
+        }
         applyPose()
         if phone.lowered { land() }
         stage.needsDisplay = true
