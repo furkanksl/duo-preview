@@ -28,12 +28,15 @@ build_package >&2
 build_bin=$(build_package --show-bin-path)
 app="$project_dir/dist/Duo Preview.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ui" "$app/Contents/Resources/model"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ui" "$app/Contents/Resources/model" "$app/Contents/Helpers"
 cp "$build_bin/DuoPreview" "$app/Contents/MacOS/DuoPreview"
 cp "$build_bin/duo" "$project_dir/dist/duo"
+cp "$build_bin/duo" "$app/Contents/Helpers/duo"
+cp -R "$project_dir/skills" "$app/Contents/Resources/"
 cp "$project_dir/scripts/Info.plist" "$app/Contents/Info.plist"
 cp "$project_dir/ui/demo.html" "$app/Contents/Resources/ui/"
 if [ -f "$project_dir/scripts/AppIcon.icns" ]; then cp "$project_dir/scripts/AppIcon.icns" "$app/Contents/Resources/"; fi
 cp -R "$project_dir/model/local" "$app/Contents/Resources/model/"
+codesign --force --sign - "$app/Contents/Helpers/duo" 2>/dev/null
 codesign --force --sign - "$app" 2>/dev/null
 printf '%s\n' "$app"

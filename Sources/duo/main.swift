@@ -75,7 +75,10 @@ func launch() throws {
     var size = UInt32(4096)
     var buffer = [CChar](repeating: 0, count: Int(size))
     _NSGetExecutablePath(&buffer, &size)
-    let app = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("Duo Preview.app")
+    let command = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath(), folder = command.deletingLastPathComponent()
+    // Either inside the app, in Contents/Helpers, or beside it after a build.
+    let app = folder.lastPathComponent == "Helpers" ? folder.deletingLastPathComponent().deletingLastPathComponent()
+        : folder.appendingPathComponent("Duo Preview.app")
     guard FileManager.default.fileExists(atPath: app.path) else { fail("Duo Preview isn't running and wasn't found next to this command. Build it with scripts/build.") }
     let open = Process()
     open.executableURL = URL(fileURLWithPath: "/usr/bin/open")

@@ -5,7 +5,7 @@ description: Test a website on a simulated iPhone Duo (foldable) or iPhone 13 on
 
 # Duo Preview
 
-`duo <command>` drives one shared app window and starts it in the background if needed. Failures print a reason and exit non-zero. `duo help` lists everything.
+`duo <command>` drives one shared app window and starts it in the background if needed. Failures print a reason and exit non-zero. `duo help` lists everything. If `duo` isn't found, use `~/.local/bin/duo`.
 
 The person may be using the same window. Run `duo tabs` and `duo state` first, work in a tab of your own, and put the phone back as you found it. Send one command at a time: they all act on the current tab.
 

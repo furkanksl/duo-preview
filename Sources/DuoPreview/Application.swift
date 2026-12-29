@@ -19,6 +19,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var simulator: Simulator?
     private var toolbar: BrowserToolbar?
     private var listener: Listener?
+    private var settings: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -79,6 +80,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func windowDidBecomeKey(_ notification: Notification) { if NSApplication.shared.isActive { simulator?.drive(false) } }
 
+    @objc private func showSettings() {
+        if settings == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: AgentSettings())))
+            window.title = "Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settings = window
+        }
+        settings?.makeKeyAndOrderFront(nil)
+    }
     @objc private func focusAddress() { toolbar?.focus() }
     @objc private func newTab() { simulator?.newTab(); toolbar?.focus() }
     @objc private func closeTab() { if let simulator { simulator.close(simulator.current) } }
@@ -120,6 +132,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             return item
         }
         menu("Duo Preview", [
+            item("Settings…", #selector(showSettings), ","),
+            .separator(),
             item("Hide Duo Preview", #selector(NSApplication.hide(_:)), "h", mine: false),
             .separator(),
             item("Quit Duo Preview", #selector(NSApplication.terminate(_:)), "q", mine: false),
