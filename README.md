@@ -64,8 +64,11 @@ On its side, `env(safe-area-inset-*)` gives 20 at the bottom, and 47 left and ri
 ```sh
 ./dist/duo open localhost:3000
 ./dist/duo inspect                    # elements, selectors and positions as JSON
-./dist/duo tap '#email'
-./dist/duo type 'me@example.com'
+./dist/duo tap 'text=Sign in'
+./dist/duo fill '#email' 'me@example.com'
+./dist/duo swipe '.carousel' left      # also: select, upload, hold, key, scroll
+./dist/duo eval --tab 2 'location.href'  # JavaScript in any tab
+./dist/duo dialog accept               # answer an alert, confirm or prompt
 ./dist/duo tab new localhost:3000/cart   # then: tabs, tab 1, tab close 2
 ./dist/duo device iphone-13            # or duo
 ./dist/duo pose book                   # iPhone Duo only

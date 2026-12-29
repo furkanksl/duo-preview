@@ -37,12 +37,32 @@ To cover the layouts that matter: iPhone 13 portrait and landscape, then the Duo
 
 ```sh
 duo inspect                    # interactive elements with selectors; overflowsHorizontally flags a broken layout
-duo tap '#email'
-duo type 'me@example.com'
+duo tap 'text=Sign in'         # or a CSS selector, or x y; a real, trusted click
+duo fill '#email' 'me@example.com'
+duo select '#country' Turkey   # dropdowns, by label or value
+duo upload '#photo' cat.png
+duo key Enter                  # Tab, Escape, ArrowDown and so on
+duo swipe '.carousel' left     # up, down, left, right; add a distance in pixels
+duo hold '.card'               # long press
+duo scroll 'footer'            # bring something into view
 duo wait '.results'
-duo console                    # logs and errors
-duo eval 'innerWidth'
 ```
+
+Prefer these over scripting a click: they fail when something is covered or off screen, as it would be for a person. Use `>>` to go inside a frame or shadow root: `duo tap 'iframe#pay >> button'`. A frame from another site only takes `tap x y`.
+
+`fill` replaces what is there. Use `focus` and `type` to test the on-screen keyboard or typing itself.
+
+If a page opens an alert, confirm or prompt, it stops and commands say so. Answer with `duo dialog accept [text]` or `duo dialog dismiss`.
+
+## The console
+
+```sh
+duo console                    # logs and errors; console clear to start afresh
+duo eval 'document.title'      # runs in the page; prints the last value, and await works
+duo eval --tab 2 'location.href'
+```
+
+`inspect`, `text`, `eval` and `console` take `--tab` to reach a tab that isn't on screen. What `eval` changes is lost when the page reloads.
 
 ## Look at it
 

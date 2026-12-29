@@ -17,16 +17,30 @@ Page
   state                            URL, pose, viewport and keyboard as JSON
   inspect                          Interactive elements with selectors and positions as JSON
   text                             The page's visible text
-  eval <javascript>                Run JavaScript in the page and print the result
-  console                          Console output and errors since the page was opened
+  eval <javascript>                Run JavaScript in the page's console and print the result; await works
+  console [clear]                  Console output and errors since the page was opened
+
+  inspect, text, eval and console take --tab <number> to reach a tab that isn't on screen.
 
 Touch
   tap <selector> | tap <x> <y>     Tap with a real click
+  hold <selector> [milliseconds]   Press and hold
+  swipe <selector> up|down|left|right [distance]
   swipe <x1> <y1> <x2> <y2>        Drag a finger, with momentum
-  scroll <dx> <dy>
+  scroll <selector> | scroll <dx> <dy>
+
+Forms
+  fill <selector> <text>           Replace a field's contents; dates as 2027-01-31
+  select <selector> <option>...    Choose from a dropdown
+  upload <selector> <file>...
   focus <selector>                 Focus a field and raise the keyboard
-  type <text> | key Backspace|Enter
+  type <text>                      Type into the focused field
+  key <key>                        A character, Enter, Backspace, Tab, shift+Tab, Escape, Space, ArrowDown...
   dismiss-keyboard
+  dialog [accept [text]|dismiss]   Answer the page's alert, confirm or prompt
+
+  A selector is CSS, 'text=Sign in' for the words on something, or 'iframe >> button' to go
+  inside a frame or shadow root.
 
 Phone
   device [duo|iphone-13]           Which phone; keeps the open tabs
@@ -71,11 +85,18 @@ func launch() throws {
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.count > 2, arguments[0] == "--tab" { arguments = [arguments[2]] + arguments[..<2] + arguments[3...] }
 guard let command = arguments.first, !["help", "--help", "-h"].contains(command) else {
     print(help)
     exit(0)
 }
 arguments.removeFirst()
+// The app wants --tab first, but it reads naturally anywhere.
+if ["inspect", "text", "eval", "console"].contains(command), let at = arguments.firstIndex(of: "--tab"), at + 1 < arguments.count {
+    let pair = Array(arguments[at...at + 1])
+    arguments.removeSubrange(at...at + 1)
+    arguments = pair + arguments
+}
 if command == "screenshot" {
     var shot = "device"
     if let flag = arguments.first, ["--screen", "--website"].contains(flag) {
@@ -88,6 +109,11 @@ if command == "screenshot" {
 
 if command == "record", arguments.count == 2, arguments[0] == "start" {
     arguments[1] = URL(fileURLWithPath: arguments[1]).standardizedFileURL.path
+}
+
+if command == "upload" {
+    // Relative to where the terminal is, which the app doesn't know.
+    arguments = arguments.prefix(1) + arguments.dropFirst().map { URL(fileURLWithPath: $0).standardizedFileURL.path }
 }
 
 let request = Request(command: command, arguments: arguments)

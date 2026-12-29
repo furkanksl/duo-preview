@@ -196,20 +196,70 @@ enum SiteBridge {
 
       const interactive = 'a[href], button, input:not([type=hidden]), select, textarea, summary, label[for], [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable=true]';
       function path(element) {
-        if (element.id && document.querySelectorAll('#' + CSS.escape(element.id)).length === 1) return '#' + CSS.escape(element.id);
+        const root = element.getRootNode(), outer = root.host ?? root.defaultView?.frameElement;
+        const before = outer && root !== document ? path(outer) + ' >> ' : '';
         const parts = [];
-        for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
-          if (node.id && document.querySelectorAll('#' + CSS.escape(node.id)).length === 1) { parts.unshift('#' + CSS.escape(node.id)); break; }
+        for (let node = element; node && node !== root.documentElement; node = node.parentElement) {
+          if (node.id && root.querySelectorAll('#' + CSS.escape(node.id)).length === 1) { parts.unshift('#' + CSS.escape(node.id)); break; }
           const same = [...(node.parentElement?.children ?? [])].filter(other => other.tagName === node.tagName);
           parts.unshift(node.tagName.toLowerCase() + (same.length > 1 ? `:nth-of-type(${same.indexOf(node) + 1})` : ''));
         }
-        return parts.join(' > ');
+        return before + parts.join(' > ');
       }
+      const inside = element => element.shadowRoot ?? (element.localName === 'iframe' ? element.contentDocument : null);
+      function* everything(root, selector) {
+        yield* root.querySelectorAll(selector);
+        for (const element of root.querySelectorAll('*')) { const inner = inside(element); if (inner) yield* everything(inner, selector); }
+      }
+      // A CSS selector, `outer >> inner` to go into a frame or shadow root, or `text=` and the words on it.
       function find(selector) {
-        const element = document.querySelector(selector);
-        if (!element) throw new Error('No element matches ' + selector);
+        if (selector.startsWith('text=')) {
+          const wanted = selector.slice(5).trim().replace(/\\s+/g, ' ').toLowerCase();
+          const shown = [...everything(document, interactive), ...everything(document, 'body *')].filter(element => element.getClientRects().length);
+          const said = element => name(element).toLowerCase();
+          const match = shown.find(element => said(element) === wanted) ?? shown.filter(element => said(element).includes(wanted)).at(wanted ? 0 : Infinity);
+          if (!match) throw new Error('Nothing on the page says “' + selector.slice(5) + '”.');
+          return match.matches(interactive) ? match : match.closest(interactive) ?? [...match.querySelectorAll('*')].reverse().find(element => said(element).includes(wanted)) ?? match;
+        }
+        let root = document, element;
+        for (const step of selector.split(' >> ')) {
+          if (!root) throw new Error('That frame belongs to another site. Tap it by position instead.');
+          element = root.querySelector(step);
+          if (!element) throw new Error('No element matches ' + selector);
+          root = inside(element);
+        }
         return element;
       }
+      // Where an element is in the whole page's viewport, whichever frame it is in.
+      function place(element) {
+        const box = element.getBoundingClientRect();
+        let {x, y} = box;
+        for (let frame = element.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) {
+          const edge = frame.getBoundingClientRect();
+          x += edge.x + frame.clientLeft;
+          y += edge.y + frame.clientTop;
+        }
+        return new DOMRect(x, y, box.width, box.height);
+      }
+      function topmost(x, y) {
+        let element = document.elementFromPoint(x, y);
+        while (element) {
+          const inner = inside(element), edge = element.localName === 'iframe' ? element.getBoundingClientRect() : null;
+          if (edge) { x -= edge.x + element.clientLeft; y -= edge.y + element.clientTop; }
+          const next = inner?.elementFromPoint(x, y);
+          if (!next || next === element) break;
+          element = next;
+        }
+        return element;
+      }
+      // Things that would open one of the Mac's own menus or panels, and what to use instead.
+      function opens(element) {
+        const control = element?.closest('select, input[type=file], label')?.control ?? element?.closest('select, input[type=file]');
+        return control?.localName === 'select' ? 'select' : control?.type === 'file' ? 'upload' : null;
+      }
+      const changed = element => {
+        for (const type of ['input', 'change']) element.dispatchEvent(new Event(type, {bubbles: true, composed: true}));
+      };
       const name = element => (element.getAttribute('aria-label') || element.labels?.[0]?.innerText || element.innerText ||
         element.placeholder || element.title || element.alt || element.value || '').trim().replace(/\\s+/g, ' ').slice(0, 90);
 
@@ -220,34 +270,69 @@ enum SiteBridge {
         // Scrolls a match into view and returns the point a finger would press.
         locate(selector, visible) {
           const element = find(selector);
-          let box = element.getBoundingClientRect();
+          let box = place(element);
           if (box.top < 0 || box.left < 0 || box.bottom > visible || box.right > innerWidth) {
             element.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
             // Centred in the whole viewport may still be behind the keyboard.
             scrollBy({top: (visible - innerHeight) / -2, behavior: 'instant'});
-            box = element.getBoundingClientRect();
+            box = place(element);
           }
           if (!box.width || !box.height) throw new Error(selector + ' is not visible.');
           const x = Math.min(innerWidth - 1, Math.max(0, box.left + box.width / 2));
           const y = Math.max(0, box.top + box.height / 2);
-          const top = document.elementFromPoint(x, y);
-          return {x, y, covered: !!top && !element.contains(top) && !top.contains(element) ? path(top) : null};
+          const top = topmost(x, y), related = top && (element.contains(top) || top.contains(element) || top.closest('label')?.control === element);
+          return {x, y, covered: !!top && !related ? path(top) : null, opens: opens(element)};
+        },
+        opens(x, y) { return opens(topmost(x, y)); },
+        pickFiles(selector) {
+          const element = find(selector), input = element.control ?? element;
+          if (input.type !== 'file') throw new Error(selector + ' is not a file field.');
+          input.click();
+        },
+        choose(selector, wanted) {
+          const element = find(selector), list = element.control ?? element;
+          if (list.localName !== 'select') throw new Error(selector + ' is not a dropdown.');
+          const options = [...list.options], label = option => option.label.trim();
+          const chosen = wanted.map(want => options.find(option => option.value === want) ?? options.find(option => label(option) === want.trim()) ??
+            options.find(option => label(option).toLowerCase() === want.trim().toLowerCase()));
+          const missing = chosen.findIndex(option => !option);
+          if (missing >= 0) throw new Error('There is no option “' + wanted[missing] + '”. Choose from: ' + options.map(label).join(', '));
+          if (list.disabled || chosen.some(option => option.disabled)) throw new Error('That option is disabled.');
+          if (chosen.length > 1 && !list.multiple) throw new Error(selector + ' takes one option.');
+          for (const option of options) option.selected = chosen.includes(option);
+          changed(list);
+          return chosen.map(label).join(', ');
+        },
+        fill(selector, text) {
+          const element = find(selector), field = element.control ?? element;
+          if (field.disabled || field.readOnly) throw new Error(selector + ' cannot be edited.');
+          field.focus();
+          if (field.isContentEditable) field.textContent = text;
+          else if (['input', 'textarea'].includes(field.localName) && !['checkbox', 'radio', 'file', 'button', 'submit'].includes(field.type)) {
+            field.value = text;
+            // Dates, colours and numbers drop what they can't hold.
+            if (text && !field.value) throw new Error('A ' + field.type + ' field did not accept “' + text + '”.' + (field.type === 'date' ? ' Use 2027-01-31.' : ''));
+          } else throw new Error(selector + ' is not a text field.');
+          changed(field);
+          report();
         },
         focus(selector) {
           const element = find(selector);
           element.focus();
-          if (element !== active()) throw new Error('The element cannot receive focus.');
+          if (element !== element.getRootNode().activeElement) throw new Error('The element cannot receive focus.');
           report();
         },
         inspect() {
-          const elements = [...document.querySelectorAll(interactive)].flatMap(element => {
-            const box = element.getBoundingClientRect();
+          const elements = [...everything(document, interactive)].flatMap(element => {
+            const box = place(element);
             if (!box.width || !box.height || getComputedStyle(element).visibility === 'hidden') return [];
             const entry = {selector: path(element), role: element.getAttribute('role') || element.tagName.toLowerCase(), name: name(element),
               x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height),
               visible: box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth};
             if (element.type) entry.type = element.type;
             if (element.value && element.type !== 'password' && 'value' in element) entry.value = String(element.value).slice(0, 200);
+            if (['checkbox', 'radio'].includes(element.type)) entry.checked = element.checked;
+            if (element.localName === 'select') entry.options = [...element.options].slice(0, 60).map(option => option.label.trim());
             if (element.disabled) entry.disabled = true;
             if (element === active()) entry.focused = true;
             return [entry];

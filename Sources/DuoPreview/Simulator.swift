@@ -77,6 +77,10 @@ final class Simulator: NSObject {
     @ObservationIgnored private var busyUntil: CFTimeInterval = 0
     @ObservationIgnored private var unsettled = true
     @ObservationIgnored private var lifting = false
+    /// What pages are asking, oldest first. Until the first is answered its page is stopped.
+    @ObservationIgnored private(set) var dialogs: [Dialog] = []
+    /// Files a terminal has picked for the next file field that asks.
+    @ObservationIgnored var upload: [URL]?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var keyMonitor: Any?
 
@@ -844,6 +848,7 @@ final class Simulator: NSObject {
             "tab": (tabs.firstIndex { $0 === current } ?? 0) + 1, "tabs": tabs.count, "recording": recorder != nil,
             "keyboard": phone.chromeState.keyboard != nil, "focused": current.focus["focused"] as? Bool ?? false,
         ]
+        if let dialog = dialogs.first { result["dialog"] = ["type": dialog.kind, "message": dialog.message] }
         if let preset { (result["angle"], result["pose"]) = (Double(angle), preset.rawValue) }
         if let top = phone.chrome.keyboardTop { result["visibleHeight"] = top - phone.layout.page.minY }
         if let kind = current.focus["inputType"] as? String, !kind.isEmpty { result["inputType"] = kind }
@@ -975,33 +980,51 @@ extension Simulator: WKNavigationDelegate, WKUIDelegate {
 
     func webViewDidClose(_ webView: WKWebView) { if let tab = tab(webView) { close(tab) } }
 
-    private func alert(_ message: String, cancel: Bool = false) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = site.url?.host ?? "Website"
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        if cancel { alert.addButton(withTitle: "Cancel") }
-        return alert
+    final class Dialog {
+        let kind: String, message: String, alert = NSAlert(), field: NSTextField?
+        init(_ kind: String, _ message: String, host: String?, text: String? = nil) {
+            (self.kind, self.message) = (kind, message)
+            field = text.map { _ in NSTextField(frame: CGRect(x: 0, y: 0, width: 260, height: 24)) }
+            field?.stringValue = text ?? ""
+            alert.messageText = host ?? "Website"
+            alert.informativeText = message
+            alert.accessoryView = field
+            alert.addButton(withTitle: "OK")
+            if kind != "alert" { alert.addButton(withTitle: "Cancel") }
+        }
+    }
+
+    private func ask(_ dialog: Dialog) async -> Bool {
+        dialogs.append(dialog)
+        defer { dialogs.removeAll { $0 === dialog } }
+        return await dialog.alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+
+    /// Presses a dialog's button for a terminal.
+    func answer(_ dialog: Dialog, accept: Bool, text: String? = nil) {
+        if let text { dialog.field?.stringValue = text }
+        window.endSheet(dialog.alert.window, returnCode: accept ? .alertFirstButtonReturn : .alertSecondButtonReturn)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
-        await alert(message).beginSheetModal(for: window)
+        _ = await ask(Dialog("alert", message, host: webView.url?.host))
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        await alert(message, cancel: true).beginSheetModal(for: window) == .alertFirstButtonReturn
+        await ask(Dialog("confirm", message, host: webView.url?.host))
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo) async -> String? {
-        let alert = alert(prompt, cancel: true)
-        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 260, height: 24))
-        field.stringValue = defaultText ?? ""
-        alert.accessoryView = field
-        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn ? field.stringValue : nil
+        let dialog = Dialog("prompt", prompt, host: webView.url?.host, text: defaultText ?? "")
+        return await ask(dialog) ? dialog.field?.stringValue : nil
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        if let files = upload {
+            upload = nil
+            return parameters.allowsMultipleSelection ? files : Array(files.prefix(1))
+        }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
