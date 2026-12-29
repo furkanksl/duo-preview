@@ -102,7 +102,7 @@ final class Painter {
         context.restoreGState()
         let chrome = phone.chrome
         if let still = layer(.still, of: chrome, scale) { Self.upright(still, in: bounds, context) }
-        if chrome.board != nil, let riding = layer(.riding, of: chrome, scale) {
+        if chrome.board != nil || chrome.card != nil, let riding = layer(.riding, of: chrome, scale) {
             // On whole pixels, so the letters stay sharp.
             Self.upright(riding, in: bounds.offsetBy(dx: 0, dy: (chrome.sunk * scale).rounded() / scale), context)
         }
@@ -119,8 +119,8 @@ final class Painter {
     private func layer(_ part: ScreenChrome.Part, of chrome: ScreenChrome, _ scale: CGFloat) -> CGImage? {
         let layout = chrome.layout
         var state = chrome.state
-        // How far the keyboard has come only matters to what doesn't move with it: a typed address, and the pill that appears at the end.
-        if part == .riding { state.rise = 1 } else if chrome.board?.address != true { state.rise = max(state.rise, 0.97) }
+        // How far the keyboard has come only matters to what doesn't move with it: a typed address, the shade behind a card, and the pill that appears at the end.
+        if part == .riding { state.rise = 1 } else if chrome.board?.address != true, chrome.card == nil { state.rise = max(state.rise, 0.97) }
         if let old = layers[part], old.layout == layout, old.state == state, old.scale == scale { return old.image }
         guard let context = Self.context(Int(layout.size.width * scale), Int(layout.size.height * scale), opaque: false) else { return nil }
         context.translateBy(x: 0, y: CGFloat(context.height))

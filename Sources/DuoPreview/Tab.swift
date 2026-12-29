@@ -21,6 +21,11 @@ final class Tab {
     var viewportMeta: String?? = nil
     var logs: [[String: String]] = []
     var collapsed = false
+    /// A name given on its own, a form just sent, the password made up for this tab, and whether its person prefers their own.
+    var name: (site: String, name: String)?
+    var signIn: SignIn?
+    var strong: String?
+    var choosesOwn = false
 
     private var saved: (state: Any?, title: String, url: URL?) = (nil, "", nil)
     private var observations: [NSKeyValueObservation] = []

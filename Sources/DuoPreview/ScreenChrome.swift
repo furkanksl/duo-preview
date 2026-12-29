@@ -11,6 +11,8 @@ struct ScreenChrome {
         case tabs, done, select(Int), close(Int)
         case key(String), shift, plane(Keyboard.Plane), delete, enter, dismiss, previousField, nextField
         case suggestion(String), emoji(Int)
+        /// The key beside the saved sign-ins, one of them, and the buttons on a card.
+        case passwords, login(Login), useStrong, savePassword, neverSave, closeSheet, card
     }
 
     /// A tab in the overview.
@@ -53,6 +55,11 @@ struct ScreenChrome {
         /// The keyboard that is sliding away, and how far up it or the current one is, from 0 to 1.
         var leaving: Keyboard?
         var rise: CGFloat = 1
+        /// A card about passwords, the one sliding away, and the keyboard waiting behind either.
+        var sheet: PasswordSheet?
+        var leavingSheet: PasswordSheet?
+        var under: Keyboard?
+        var sheetScroll: CGFloat = 0
         var pressed: Action?
         var time = "9:41"
     }
@@ -70,6 +77,8 @@ struct ScreenChrome {
     let layout: ScreenLayout
     let state: State
     var items: [Item] = []
+    /// Where the items of a card begin. While it is open, nothing before them can be touched.
+    var front = 0
     /// How far the tab overview can scroll, and how far it has.
     private(set) var overflow: CGFloat = 0
     private(set) var scrolled: CGFloat = 0
@@ -91,12 +100,13 @@ struct ScreenChrome {
             if let bar = layout.topBar { wideBar(bar) } else if layout.status != nil { bottomBar() }
         } else if let bar = layout.topBar { tabBar(bar) } else if state.tabs == nil { bottomPill() }
         keyboard()
+        sheet()
         if state.edge != 0 { edgeArrow() }
     }
 
     func action(at point: CGPoint) -> Action? {
         var best: (CGFloat, Action)?
-        for item in items {
+        for item in items[front...] {
             guard let action = item.action, item.rect.insetBy(dx: -item.slop, dy: -item.slop).contains(point) else { continue }
             let distance = hypot(max(item.rect.minX - point.x, 0, point.x - item.rect.maxX),
                                  max(item.rect.minY - point.y, 0, point.y - item.rect.maxY))
@@ -107,7 +117,7 @@ struct ScreenChrome {
 
     /// True where a touch belongs to the controls even if it misses a button.
     func covers(_ point: CGPoint) -> Bool {
-        if state.blank || state.tabs != nil { return true }
+        if state.blank || state.tabs != nil || state.sheet != nil { return true }
         if let top = keyboardTop, point.y >= top { return true }
         return !layout.page.contains(point) || action(at: point) != nil
     }
@@ -227,7 +237,7 @@ struct ScreenChrome {
     }
 
     /// The keyboard hides Safari's controls once it is up. Until then they show behind it.
-    private var covered: Bool { state.keyboard != nil && state.rise == 1 }
+    private var covered: Bool { state.keyboard != nil && state.rise == 1 || state.under != nil }
 
     private mutating func round(_ centre: CGPoint, _ name: String, _ action: Action?, enabled: Bool = true) {
         let rect = CGRect(x: centre.x - 24.5, y: centre.y - 24.5, width: 49, height: 49)

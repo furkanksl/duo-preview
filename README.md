@@ -73,8 +73,20 @@ Tapping a field brings up the keyboard Safari would show for it:
 |---|---|
 | Text | Suggestions, and capitals as `autocapitalize` asks. `autocorrect="off"` or `spellcheck="false"` removes the suggestions |
 | `type` or `inputmode` of `email`, `url`, `search`, `tel`, `numeric`, `decimal`, and `type="number"` | The matching keys or number pad. `pattern="[0-9]*"` gives the number pad too |
-| Password, or the user name of a login form | The Passwords bar |
+| Password, or the user name of a login form | The Passwords bar, or the [accounts](#passwords) saved for the site |
 | `enterkeyhint` | The return key's symbol. A form with an `action` gets Go or Search by itself |
+
+## Passwords
+
+Keep test accounts in **Settings** (⌘,) under **Passwords**, and the phone uses them as iOS does:
+
+- **Signing in:** the bar above the keyboard shows the accounts saved for the site. Tap one to fill in the form, or the key to see them all.
+- **Signing up:** an empty new-password field is offered a strong password, which is saved when you send the form.
+- **After signing in:** the phone offers to save a new password or update a changed one. It doesn't if the site asks for the password again.
+
+An account saved for `example.com` is offered on `login.example.com` too. A port only has to match if you saved one, so `localhost:3000` and `localhost:5173` can have their own. `autocomplete` values of `username`, `current-password` and `new-password` are followed, and without them the form's layout decides.
+
+They are stored as plain text in `~/Library/Application Support/Duo Preview/passwords.json`, and agents can read them. **Only use test accounts.** Your real passwords in Apple's Passwords app are never read. Passkeys aren't supported, `passwordrules` is ignored, and filled fields don't turn yellow or match `:autofill`.
 
 ## From a terminal or an agent
 
@@ -110,7 +122,7 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 - The Mac's engine has no safe areas, so on an iPhone 13 held sideways the app rewrites `env(safe-area-inset-*)` in the page's styles. Stylesheets from another site can't be read, and keep 0.
 - The iPhone 13's landscape sizes were measured with several tabs open. With one tab, Safari may leave the page a little taller.
 - The second window in Split is a placeholder.
-- The keyboard is a drawing of iOS's, in English. Its layouts, sizes and motion were measured on Apple's simulators. The Passwords bar and the microphone are only for show, suggestions come from the Mac's dictionary, and nothing is corrected for you.
+- The keyboard is a drawing of iOS's, in English. Its layouts, sizes and motion were measured on Apple's simulators. The microphone is only for show, suggestions come from the Mac's dictionary, and nothing is corrected for you.
 - How much of the page stays visible above the keyboard is worked out from Safari's toolbar, not measured.
 - The status bar and Safari's inner-display bar are drawn from reference images and may differ in detail.
 

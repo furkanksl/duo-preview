@@ -20,11 +20,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var toolbar: BrowserToolbar?
     private var listener: Listener?
     private var settings: NSWindow?
+    private let passwords = Passwords(file: Passwords.standardFile)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let simulator = try Simulator(assets: Assets.locate(),
-                                          model: UserDefaults.standard.string(forKey: "device").flatMap(Model.init) ?? .duo)
+                                          model: UserDefaults.standard.string(forKey: "device").flatMap(Model.init) ?? .duo, passwords: passwords)
             self.simulator = simulator
             toolbar = BrowserToolbar(simulator)
             overlay(OverlayView(rootView: ControlBar(simulator: simulator)), bottom: 24)
@@ -82,7 +83,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     @objc private func showSettings() {
         if settings == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: AgentSettings())))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: AgentSettings(), passwords: PasswordEditor(passwords))))
             window.title = "Settings"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

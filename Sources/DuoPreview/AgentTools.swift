@@ -117,6 +117,19 @@ final class AgentSettings {
 
 struct SettingsView: View {
     let settings: AgentSettings
+    let passwords: PasswordEditor
+
+    var body: some View {
+        TabView {
+            SwiftUI.Tab("Passwords", systemImage: "key.fill") { PasswordSettings(editor: passwords) }
+            SwiftUI.Tab("Agents", systemImage: "terminal") { AgentToolsView(settings: settings) }
+        }
+        .padding(.top, 8)
+    }
+}
+
+struct AgentToolsView: View {
+    let settings: AgentSettings
     private let line = #"export PATH="$HOME/.local/bin:$PATH""#
 
     var body: some View {

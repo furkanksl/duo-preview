@@ -1,6 +1,6 @@
 ---
 name: duo-preview
-description: Test a website on a simulated iPhone Duo (foldable) or iPhone 13 on this Mac with the `duo` command. Use when asked to check, try, screenshot or record a site or localhost page on an iPhone, on both phones, in portrait or landscape, folded or open, or across Safari tabs. Lighter than Xcode's Simulator.
+description: Test a website on a simulated iPhone Duo (foldable) or iPhone 13 on this Mac with the `duo` command. Use when asked to check, try, screenshot or record a site or localhost page on an iPhone, test signing in or up with saved passwords, on both phones, in portrait or landscape, folded or open, or across Safari tabs. Lighter than Xcode's Simulator.
 ---
 
 # Duo Preview
@@ -55,6 +55,22 @@ Prefer these over scripting a click: they fail when something is covered or off 
 `fill` replaces what is there. Use `focus` and `type` to test the on-screen keyboard or typing itself.
 
 If a page opens an alert, confirm or prompt, it stops and commands say so. Answer with `duo dialog accept [text]` or `duo dialog dismiss`.
+
+## Sign in
+
+```sh
+duo passwords                  # saved test accounts as JSON, passwords included; add a site to filter
+duo passwords add localhost:3000 ada@example.com secret   # without a password, makes a strong one
+duo passwords remove localhost:3000 ada@example.com
+duo tap '#email'               # state lists offeredLogins for the site
+duo passwords use              # fills name and password like the bar above the keyboard; add a name to choose
+duo tap 'text=Sign in'
+duo passwords save             # or dismiss, when state says passwordCard is save or update
+```
+
+Tapping an empty new-password field may bring a card with a strong password (`passwordCard` is `strong`): `duo passwords use` accepts it, `duo passwords dismiss` brings the keyboard. Any tap, fill or typing on the page closes a card by itself.
+
+If `use` says the field isn't part of a sign-in form, iOS may not offer passwords there either; check its `autocomplete`. The list is shared with the person and kept as plain text, so only add test accounts, and remove those you added.
 
 ## The console
 

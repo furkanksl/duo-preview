@@ -42,6 +42,18 @@ Forms
   A selector is CSS, 'text=Sign in' for the words on something, or 'iframe >> button' to go
   inside a frame or shadow root.
 
+Passwords
+  Test sign-ins, kept in plain text. The person can edit them in Settings too.
+
+  passwords [site]                 Saved sign-ins as JSON, with their passwords
+  passwords add <site> <name> [password]
+                                   Save one, or change its password; makes up a strong one if you leave it out
+  passwords remove <site> [name]
+  passwords use [name]             Fill in the focused sign-in form, as the bar above the keyboard does,
+                                   or accept the strong password the phone is offering
+  passwords save | dismiss         Answer the card on the phone; see passwordCard in state
+  passwords generate               Print a strong password
+
 Phone
   device [duo|iphone-13]           Which phone; keeps the open tabs
   pose closed|book|open|split      iPhone Duo only

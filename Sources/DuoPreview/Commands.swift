@@ -231,6 +231,9 @@ extension Simulator {
         case ("swipe", 4):
             allowFocus()
             try await swipe(from: CGPoint(x: try number(0), y: try number(1)), to: CGPoint(x: try number(2), y: try number(3)))
+        case ("passwords", _):
+            let result = try await passwordsCommand(arguments)
+            return try result.map { try $0 as? String ?? json($0) } ?? ""
         case ("dismiss-keyboard", 0): dismissKeyboard()
         case ("screenshot", 2):
             guard let shot = Shot(rawValue: arguments[0]), arguments[1].hasPrefix("/") else { throw PreviewError("Give a file path for the screenshot.") }

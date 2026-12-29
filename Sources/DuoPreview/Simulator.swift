@@ -92,8 +92,12 @@ final class Simulator: NSObject {
     /// The page as it last looked on the bent glass, for the keyboard to move over.
     @ObservationIgnored private var latest: (tab: Tab, layout: ScreenLayout, page: CGImage)?
     @ObservationIgnored private var lastShift: CFTimeInterval = 0
+    @ObservationIgnored let passwords: Passwords
+    /// What to do once a card has gone.
+    @ObservationIgnored private var afterSheet: (() -> Void)?
 
-    init(assets: Assets, model: Model = .duo) throws {
+    init(assets: Assets, model: Model = .duo, passwords: Passwords? = nil) throws {
+        self.passwords = passwords ?? Passwords()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
@@ -165,7 +169,15 @@ final class Simulator: NSObject {
         phone.onSlide = { [weak self] in self?.slide($0, ended: $1) }
         phone.onGrid = { [weak self] dy in
             guard let self else { return }
+            if phone.chromeState.sheet != nil {
+                phone.chromeState.sheetScroll = min(phone.chrome.cardOverflow, max(0, phone.chromeState.sheetScroll - dy))
+                return
+            }
             phone.chromeState.tabScroll = min(phone.chrome.overflow, max(0, phone.chrome.scrolled - dy))
+        }
+        self.passwords.onChange = { [weak self] in
+            guard let self, phone.chromeState.keyboard?.address == false, current.focus["focused"] as? Bool == true else { return }
+            phone.chromeState.keyboard?.strip = board().strip
         }
         phone.onCommand = { [weak self] in self?.addressCommand($0) }
 
@@ -373,12 +385,13 @@ final class Simulator: NSObject {
             if glow[next] == nil { glow[next] = Spring(0) }
             collapsed = false
             dismissKeyboard()
+            dropSheet()
             endSlide()
         }
         let upright = roll.value < 0.5
         let landscape = display == .inner ? upright : !upright
         // An iPhone on its side has no room for both Safari's controls and the keyboard.
-        let typing = display == .main && landscape && phone.chromeState.keyboard != nil && phone.chromeState.draft == nil
+        let typing = display == .main && landscape && (phone.chromeState.keyboard != nil || phone.chromeState.under != nil) && phone.chromeState.draft == nil
         var edgeToEdge = false
         if case .some(.some(let viewport)) = current.viewportMeta {
             edgeToEdge = viewport.range(of: #"viewport-fit\s*=\s*cover"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -505,6 +518,7 @@ final class Simulator: NSObject {
 
     /// Everything the phone shows about a page, after switching to another one.
     func showCurrent() {
+        dropSheet()
         phone.chromeState.keyboard = nil
         phone.chromeState.draft = nil
         phone.chromeState.slide = 0
@@ -541,7 +555,7 @@ final class Simulator: NSObject {
                                   in: nil, in: SiteBridge.world)
     }
 
-    private func touched() {
+    func touched() {
         focusAllowed = CACurrentMediaTime() + 1.5
         stir()
     }
@@ -550,12 +564,18 @@ final class Simulator: NSObject {
 
     private func showKeyboard() {
         guard phone.chromeState.tabs == nil else { return }
-        let next = Keyboard(field: current.focus)
+        let next = board()
         let up = phone.chromeState.keyboard != nil
         phone.chromeState.draft = nil
-        phone.chromeState.keyboard = next
+        if wantsStrong {
+            if up { phone.chromeState.keyboard = next }
+            offerStrong()
+        } else if up {
+            phone.chromeState.keyboard = next
+        } else {
+            slideKeyboard(up: true) { $0.keyboard = next }
+        }
         applyLayout()
-        if !up { slideKeyboard(up: true) }
         Task { await revealFocus() }
     }
 
@@ -566,12 +586,53 @@ final class Simulator: NSObject {
         func done(_ now: CFTimeInterval) -> Bool { now - start >= Keyboard.duration }
     }
 
-    private func slideKeyboard(up: Bool) {
-        let from = phone.chromeState.leaving == nil ? (up ? 0 : 1) : phone.chromeState.rise
+    /// Moves the keyboard or a card, once `change` has put it on the screen or marked it as leaving.
+    private func slideKeyboard(up: Bool, _ change: (inout ScreenChrome.State) -> Void) {
+        var state = phone.chromeState
+        let from = state.leaving == nil && state.leavingSheet == nil ? (up ? 0 : 1) : state.rise
         rise = Move(from: from, to: up ? 1 : 0, start: CACurrentMediaTime())
-        // Set before the first frame, so the keyboard never flashes in its final place.
-        phone.chromeState.rise = from
+        change(&state)
+        // Together, so the keyboard never flashes in its final place.
+        state.rise = from
+        phone.chromeState = state
         followKeyboard()
+    }
+
+    // MARK: Password cards
+
+    func present(_ sheet: PasswordSheet) {
+        guard phone.chromeState.sheet == nil else { return }
+        endSlide()
+        slideKeyboard(up: true) { state in
+            (state.under, state.keyboard, state.sheet, state.sheetScroll) = (state.keyboard, nil, sheet, 0)
+        }
+        stir()
+    }
+
+    func closeSheet(then next: (() -> Void)? = nil) {
+        guard let sheet = phone.chromeState.sheet else { return }
+        // Turning down a strong password brings the keyboard to type one with.
+        if case .strong = sheet, next == nil { current.choosesOwn = true }
+        afterSheet = next ?? { [weak self] in
+            if case .strong = sheet, let self, phone.chromeState.keyboard == nil, current.focus["focused"] as? Bool == true { showKeyboard() }
+        }
+        slideKeyboard(up: false) { ($0.leavingSheet, $0.sheet) = (sheet, nil) }
+        stir()
+    }
+
+    /// Takes a card away at once, with whatever it was about to do.
+    private func dropSheet() {
+        afterSheet = nil
+        (phone.chromeState.sheet, phone.chromeState.leavingSheet, phone.chromeState.under) = (nil, nil, nil)
+    }
+
+    /// Lets go of a field that was just filled in.
+    func leaveField() {
+        if phone.chromeState.keyboard != nil { return dismissKeyboard() }
+        site.callAsyncJavaScript("duoSite.dismiss()", in: current.focusFrame, in: SiteBridge.world)
+        current.focus = [:]
+        movePage(to: 0)
+        configurePage()
     }
 
     private func movePage(to pan: CGFloat) {
@@ -616,8 +677,14 @@ final class Simulator: NSObject {
         slideLink = nil
         slideEnd?.cancel()
         phone.shownPan = phone.pan
-        phone.chromeState.leaving = nil
-        phone.chromeState.rise = 1
+        var state = phone.chromeState
+        (state.leaving, state.leavingSheet, state.rise) = (nil, nil, 1)
+        if state.sheet == nil, let under = state.under { (state.keyboard, state.under) = (under, nil) }
+        phone.chromeState = state
+        if state.sheet == nil, let next = afterSheet {
+            afterSheet = nil
+            next()
+        }
     }
 
     private func revealFocus() async {
@@ -632,11 +699,7 @@ final class Simulator: NSObject {
 
     func dismissKeyboard() {
         guard phone.chromeState.keyboard != nil || phone.chromeState.draft != nil else { return }
-        let leaving = phone.chromeState.keyboard
-        slideKeyboard(up: false)
-        phone.chromeState.leaving = leaving
-        phone.chromeState.keyboard = nil
-        phone.chromeState.draft = nil
+        slideKeyboard(up: false) { ($0.leaving, $0.keyboard, $0.draft) = ($0.keyboard, nil, nil) }
         movePage(to: 0)
         if current.focus["focused"] as? Bool == true {
             site.callAsyncJavaScript("duoSite.dismiss()", in: current.focusFrame, in: SiteBridge.world)
@@ -648,6 +711,7 @@ final class Simulator: NSObject {
 
     /// Lights up the matching key when you type on the Mac keyboard.
     private func echo(_ event: NSEvent) {
+        if phone.chromeState.sheet != nil, NSApplication.shared.keyWindow === window, !event.modifierFlags.contains(.command) { return closeSheet() }
         guard phone.chromeState.keyboard != nil, window.firstResponder !== window.contentView, !event.modifierFlags.contains(.command) else { return }
         stir()
         let action: ScreenChrome.Action
@@ -688,6 +752,13 @@ final class Simulator: NSObject {
         case .emoji(let page): phone.chromeState.keyboard?.emoji = page
         case .suggestion(let word):
             Task { _ = try? await site.callAsyncJavaScript("duoSite.complete(word)", arguments: ["word": word], in: current.focusFrame, contentWorld: SiteBridge.world) }
+        case .passwords: openPasswords()
+        case .login(let login): fill(login)
+        case .useStrong: useStrong()
+        case .savePassword: savePassword()
+        case .neverSave: neverSave()
+        case .closeSheet: closeSheet()
+        case .card: break
         case .dismiss: dismissKeyboard()
         case .previousField, .nextField:
             focusAllowed = CACurrentMediaTime() + 1.5
@@ -730,8 +801,7 @@ final class Simulator: NSObject {
         phone.chromeState.draft = text
         phone.chromeState.draftSelected = !text.isEmpty
         endSlide()
-        phone.chromeState.keyboard = Keyboard(kind: .webSearch, returnKey: .go, address: true)
-        slideKeyboard(up: true)
+        slideKeyboard(up: true) { $0.keyboard = Keyboard(kind: .webSearch, returnKey: .go, address: true) }
         window.makeFirstResponder(phone)
         stir()
     }
@@ -932,12 +1002,20 @@ final class Simulator: NSObject {
         if let kind = current.focus["inputType"] as? String, !kind.isEmpty { result["inputType"] = kind }
         if let board = phone.chromeState.keyboard { (result["keyboardType"], result["returnKey"]) = ("\(board.kind)", "\(board.returnKey)") }
         if case .some(.none) = current.viewportMeta { result["warning"] = "No viewport meta tag: Safari lays this page out 980px wide." }
+        result.merge(passwordState()) { $1 }
         if let navigationError = current.navigationError { result["error"] = navigationError }
         return result
     }
 
     func setToolbar(minimised: Bool) { collapsed = minimised; applyLayout() }
-    func allowFocus() { closeOverview(); drive(true); touched() }
+    func allowFocus() {
+        // A terminal reaching for the page is done with a card that covers it.
+        if phone.chromeState.sheet != nil { closeSheet(); endSlide() }
+        closeOverview()
+        drive(true)
+        touched()
+    }
+
 
     /// A terminal has taken over: keep the page running even if the window is covered or in the background.
     func drive(_ on: Bool) {
@@ -972,12 +1050,19 @@ extension Simulator: WKScriptMessageHandler {
             tab.focus = body
             tab.focusFrame = focused ? message.frameInfo : nil
             guard tab === current else { return }
+            if phone.chromeState.sheet != nil {
+                // The keyboard behind a card changes with the field, but doesn't come forward.
+                if phone.chromeState.under != nil { phone.chromeState.under = focused ? board() : nil }
+                return
+            }
             // iOS ignores focus a page takes for itself; the keyboard only answers a person.
             if focused, CACurrentMediaTime() < focusAllowed || phone.chromeState.keyboard != nil { showKeyboard() }
             else if !focused, phone.chromeState.draft == nil { dismissKeyboard() }
         case "typing":
             guard tab === current, let before = body["before"] as? String, body["frame"] as? String == tab.focus["frame"] as? String else { return }
             phone.chromeState.keyboard?.follow(before, field: tab.focus)
+        case "signIn": signingIn(body, in: tab, message.frameInfo)
+        case "signedIn": offerToSave(tab)
         case "scroll" where message.frameInfo.isMainFrame:
             guard tab === current, phone.chromeState.keyboard == nil else { return }
             collapsed = body["collapsed"] as? Bool ?? false
@@ -1006,12 +1091,14 @@ extension Simulator: WKNavigationDelegate, WKUIDelegate {
         tab.focusFrame = nil
         tab.viewportMeta = nil
         tab.blank = false
+        tab.choosesOwn = false
         guard tab === current else {
             tab.collapsed = false
             configurePage(tab)
             return
         }
         publish()
+        dropSheet()
         phone.chromeState.keyboard = nil
         phone.chromeState.draft = nil
         phone.pan = 0
@@ -1028,6 +1115,7 @@ extension Simulator: WKNavigationDelegate, WKUIDelegate {
         tab.requested = nil
         publish()
         stir()
+        arrived(tab)
     }
 
     func webView(_ webView: WKWebView, didFail failed: WKNavigation!, withError error: any Error) { fail(webView, failed, error) }

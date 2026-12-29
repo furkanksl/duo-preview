@@ -29,7 +29,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     var onTouch: () -> Void = {}
     /// The address bar was swiped this far from where it rests, and whether the finger has left it.
     var onSlide: (CGFloat, Bool) -> Void = { _, _ in }
-    /// A finger or trackpad moved the tab overview.
+    /// A finger or trackpad moved the tab overview or the list of passwords.
     var onGrid: (CGFloat) -> Void = { _ in }
     /// Called whenever something drawn on the screen may have changed.
     var onChange: () -> Void = {}
@@ -153,7 +153,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         switch touch {
         case .control(let action):
             chromeState.pressed = chrome.action(at: point) == action ? action : nil
-            if chromeState.tabs != nil, let origin, hypot(point.x - origin.x, point.y - origin.y) > 7 {
+            if chromeState.tabs != nil || chrome.cardOverflow > 0, let origin, hypot(point.x - origin.x, point.y - origin.y) > 7 {
                 chromeState.pressed = nil
                 touch = .grid(last: point)
             }
@@ -283,7 +283,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     /// A trackpad or wheel scroll over the glass.
     func scroll(with event: NSEvent, at point: CGPoint) {
         glide?.cancel()
-        if chromeState.tabs != nil { return onGrid(event.scrollingDeltaY) }
+        if chromeState.tabs != nil || chromeState.sheet != nil { return onGrid(event.scrollingDeltaY) }
         // Two fingers sideways on the address bar do what a swipe does.
         if event.phase == .began { trackpadSlide = chrome.action(at: point) == .address && chromeState.draft == nil ? 0 : nil }
         if let moved = trackpadSlide {

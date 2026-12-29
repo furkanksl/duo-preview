@@ -6,7 +6,7 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct KeyboardTests {
-    private static let layouts = [
+    static let layouts = [
         ScreenLayout(display: .cover, landscape: false, split: false, minimised: false),
         ScreenLayout(display: .cover, landscape: true, split: false, minimised: false),
         ScreenLayout(display: .inner, landscape: false, split: false, minimised: false),

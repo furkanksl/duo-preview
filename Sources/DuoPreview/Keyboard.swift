@@ -11,7 +11,7 @@ struct Keyboard: Equatable {
     /// The key at the lower right, chosen by `enterkeyhint` or the form around the field.
     enum Return { case plain, go, search, send, done, next }
     /// The strip above the keys.
-    enum Strip: Equatable { case none, passwords, words([String]) }
+    enum Strip: Equatable { case none, passwords, logins([Login]), words([String]) }
 
     var kind = Kind.text
     var plane = Plane.letters
@@ -126,7 +126,7 @@ struct KeyGrid {
 
 extension ScreenChrome {
     /// The keyboard on screen, which outlives its field while it slides away.
-    var board: Keyboard? { state.keyboard ?? state.leaving }
+    var board: Keyboard? { state.keyboard ?? state.leaving ?? state.under }
     var grid: KeyGrid { KeyGrid(layout.size) }
 
     private var barTop: CGFloat? {
@@ -135,17 +135,21 @@ extension ScreenChrome {
     }
 
     /// Where the page stops being visible while the keyboard is up.
-    var keyboardTop: CGFloat? { state.keyboard == nil ? nil : barTop }
+    var keyboardTop: CGFloat? {
+        // A strong password is offered in place of the keyboard, so the field has to clear the card.
+        if case .strong? = state.sheet { return min(cardTop!, barTop ?? .infinity) }
+        return state.keyboard == nil && state.under == nil ? nil : barTop
+    }
 
     /// How far below its resting place the keyboard is.
-    var sunk: CGFloat { barTop.map { (1 - state.rise) * (layout.size.height - $0 + 20) } ?? 0 }
+    var sunk: CGFloat { (cardTop ?? barTop).map { (1 - state.rise) * (layout.size.height - $0 + 20) } ?? 0 }
 
     var keyInk: NSColor { dark ? .white : .black }
     private var panelColor: NSColor { dark ? NSColor(white: 0.13, alpha: 1) : NSColor(srgbRed: 226 / 255, green: 227 / 255, blue: 232 / 255, alpha: 1) }
 
     mutating func keyboard() {
         guard let board else { return }
-        let me = self, grid = grid, bar = grid.bar(board)
+        let me = self, grid = grid, bar = grid.bar(board), first = items.count
         let panel = CGRect(x: 0, y: bar.minY + grid.under, width: layout.size.width, height: layout.size.height - bar.minY)
         let color = panelColor
         let backdrop = Item(rect: panel, action: nil, rides: true) { _ in
@@ -181,6 +185,8 @@ extension ScreenChrome {
             }
         }
         bubble(board, grid)
+        // Behind a card it stays put and only waits.
+        if card != nil { for index in first..<items.count { items[index] = Item(rect: items[index].rect, action: nil, draw: items[index].draw) } }
     }
 
     private mutating func ride(_ rect: CGRect, _ action: Action? = nil, slop: CGFloat = 0, _ draw: @escaping (Bool) -> Void) {
@@ -236,9 +242,29 @@ extension ScreenChrome {
         case .passwords:
             divider(across.minX + 30)
             divider(across.maxX - 30)
-            ride(across) { _ in
+            ride(across, .passwords) { pressed in
+                let grey = grey.withAlphaComponent(pressed ? 0.35 : 0.7)
                 me.symbol("key.fill", in: CGRect(x: across.midX - 44, y: top + 25, width: 0, height: 0), size: 17, color: grey)
                 me.text("Passwords", in: CGRect(x: across.midX - 32, y: top + 13, width: 88, height: 24), size: 17, color: grey)
+            }
+        case .logins(let logins):
+            let more = CGRect(x: across.maxX - 56, y: top, width: 56, height: 44)
+            let width = (across.width - more.width) / CGFloat(logins.count)
+            for (index, login) in logins.enumerated() {
+                let rect = CGRect(x: across.minX + CGFloat(index) * width, y: top, width: width, height: 44)
+                if index > 0 { divider(rect.minX) }
+                ride(rect, .login(login)) { pressed in
+                    if pressed {
+                        me.keyInk.withAlphaComponent(0.07).setFill()
+                        NSBezierPath(roundedRect: rect.insetBy(dx: 4, dy: 4), xRadius: 16, yRadius: 16).fill()
+                    }
+                    me.text(login.username.isEmpty ? "Password" : login.username, in: CGRect(x: rect.minX + 10, y: top + 8, width: width - 20, height: 20), size: 15, color: me.keyInk)
+                    me.text("for \(login.site)", in: CGRect(x: rect.minX + 10, y: top + 25, width: width - 20, height: 16), size: 11.5, color: grey)
+                }
+            }
+            divider(more.minX)
+            ride(more, .passwords) { pressed in
+                me.symbol("key.fill", in: CGRect(x: more.midX, y: top + 25, width: 0, height: 0), size: 17, color: me.keyInk.withAlphaComponent(pressed ? 0.35 : 0.7))
             }
         case .words(let words):
             let width = across.width / 3

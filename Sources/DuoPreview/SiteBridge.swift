@@ -127,8 +127,8 @@ enum SiteBridge {
         const complete = (current?.getAttribute('autocomplete') || '').toLowerCase(), form = current?.form;
         // iOS offers saved passwords beside the user name as well, but not where a new account is being made.
         const secret = form && [...form.elements].find(element => element.type === 'password');
-        const login = current?.type === 'password' || /username|current-password/.test(complete) && !(secret && /new-password/.test(secret.autocomplete)) ||
-          !!secret && !/new-password/.test(secret.autocomplete) && ['text', 'email', 'tel'].includes(current.type) &&
+        const login = current?.type === 'password' || /username|current-password/.test(complete) && !(secret && fresh(secret)) ||
+          !!secret && !fresh(secret) && ['text', 'email', 'tel'].includes(current.type) &&
           fields.filter(field => field.form === form && field.type !== 'password').at(-1) === current;
         post({
           type: 'focus', focused: !!current, frame,
@@ -136,6 +136,7 @@ enum SiteBridge {
           returnKey: current?.enterKeyHint || '',
           action: !!form?.getAttribute('action') && current.type !== 'textarea',
           digits: ['[0-9]*', '\\d*'].includes(current?.getAttribute?.('pattern')), login,
+          fresh: fresh(current), empty: !!current && !current.value, longest: current?.maxLength ?? -1,
           corrects: !!current && current.getAttribute('autocorrect') !== 'off' && current.spellcheck !== false,
           capitals: (current?.getAttribute('autocapitalize') || form?.getAttribute('autocapitalize') || 'sentences').toLowerCase(),
           before: before(current), previous: place > 0, next: place >= 0 && place < fields.length - 1
@@ -145,6 +146,51 @@ enum SiteBridge {
         return [...document.querySelectorAll('input, textarea, select, [contenteditable=true]')]
           .filter(element => (editable(element) || element.matches('select')) && element.getClientRects().length);
       }
+      // Fields that belong together, whether or not the page put a form around them.
+      const mates = form => fieldList().filter(field => field.localName === 'input' && field.form === form);
+      // Whether a password field is for a new password. Without autocomplete, a pair of them is, and so is all but the first of three.
+      function fresh(field) {
+        if (field?.type !== 'password') return false;
+        if (/new-password/.test(field.autocomplete)) return true;
+        const secrets = mates(field.form).filter(mate => mate.type === 'password');
+        if (secrets.some(secret => /current-password|new-password/.test(secret.autocomplete))) return false;
+        return secrets.length === 2 || secrets.length > 2 && secrets.indexOf(field) > 0;
+      }
+      // The field for the user name: the one that says so, or the last one before the password.
+      function nameField(fields) {
+        const said = pattern => fields.find(field => pattern.test(field.autocomplete) && field.type !== 'password');
+        const first = fields.findIndex(field => field.type === 'password');
+        const plain = (first < 0 ? fields : fields.slice(0, first)).filter(field => ['text', 'email', 'tel'].includes(field.type) && field.autocomplete !== 'one-time-code');
+        return said(/username/) ?? said(/email/) ?? plain.findLast(field => field.type === 'email') ?? plain.at(-1);
+      }
+      // Tells the app what a form is being sent with, and later whether the form has gone, for sites that don't load a new page.
+      let watch = 0;
+      function sending(form) {
+        const fields = mates(form), name = nameField(fields)?.value ?? '';
+        const filled = fields.filter(field => field.type === 'password' && field.value);
+        clearInterval(watch);
+        if (!filled.length) {
+          if (name && !fields.some(field => field.type === 'password') && /username|email/.test(nameField(fields).autocomplete + nameField(fields).type)) post({type: 'signIn', name, password: ''});
+          return;
+        }
+        const chosen = filled.find(fresh) ?? filled[0];
+        post({type: 'signIn', name, password: chosen.value, fresh: fresh(chosen)});
+        let left = 60;
+        watch = setInterval(() => {
+          if (!chosen.getClientRects().length) { clearInterval(watch); post({type: 'signedIn'}); } else if (!--left) clearInterval(watch);
+        }, 250);
+      }
+      document.addEventListener('submit', event => sending(event.target), true);
+      document.addEventListener('click', event => {
+        const button = event.target.closest?.('button, input[type=button], [role=button]');
+        // Buttons that send a form have just been heard from above.
+        if (!button || button.form && button.type === 'submit' || /cancel|close|show|hide|forgot|reset/i.test(name(button))) return;
+        sending(button.form ?? null);
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.type === 'password' && !event.target.form) sending(null);
+      }, true);
+
       // The last few letters before the caret, for suggestions and capitals. Never those of a password.
       let written = null;
       function before(element) {
@@ -400,6 +446,17 @@ enum SiteBridge {
           return short;
         },
         dismiss() { active()?.blur(); report(); },
+        /// Fills in a saved sign-in around the focused field.
+        signIn(user, password) {
+          const fields = mates(active()?.form ?? null), who = nameField(fields);
+          const put = (field, text) => { field.value = text; changed(field); };
+          if (who && user) put(who, user);
+          for (const field of fields) if (field.type === 'password' && !fresh(field)) put(field, password);
+        },
+        useStrong(password) {
+          for (const field of mates(active()?.form ?? null)) if (fresh(field)) { field.value = password; changed(field); }
+        },
+        asksPassword() { return fieldList().some(field => field.type === 'password' && !fresh(field)); },
         step(direction) {
           const fields = fieldList();
           const next = fields[fields.indexOf(active()) + direction];
