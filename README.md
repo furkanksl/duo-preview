@@ -65,6 +65,17 @@ On its side, `env(safe-area-inset-*)` gives 20 at the bottom, and 47 left and ri
 
 `svh`, `lvh`, `innerHeight` and a device pixel ratio of 3 follow from these. The keyboard shrinks `visualViewport` and leaves the layout alone, as on iOS. A page without a viewport tag is laid out 980 pixels wide.
 
+## Keyboards
+
+Tapping a field brings up the keyboard Safari would show for it:
+
+| Field | Keyboard |
+|---|---|
+| Text | Suggestions, and capitals as `autocapitalize` asks. `autocorrect="off"` or `spellcheck="false"` removes the suggestions |
+| `type` or `inputmode` of `email`, `url`, `search`, `tel`, `numeric`, `decimal`, and `type="number"` | The matching keys or number pad. `pattern="[0-9]*"` gives the number pad too |
+| Password, or the user name of a login form | The Passwords bar |
+| `enterkeyhint` | The return key's symbol. A form with an `action` gets Go or Search by itself |
+
 ## From a terminal or an agent
 
 `dist/duo` drives the same window, and starts the app in the background if needed.
@@ -99,7 +110,9 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 - The Mac's engine has no safe areas, so on an iPhone 13 held sideways the app rewrites `env(safe-area-inset-*)` in the page's styles. Stylesheets from another site can't be read, and keep 0.
 - The iPhone 13's landscape sizes were measured with several tabs open. With one tab, Safari may leave the page a little taller.
 - The second window in Split is a placeholder.
-- The status bar, the exact keyboard sizes and Safari's inner-display bar are drawn from reference images and may differ in detail.
+- The keyboard is a drawing of iOS's, in English. Its layouts, sizes and motion were measured on Apple's simulators. The Passwords bar and the microphone are only for show, suggestions come from the Mac's dictionary, and nothing is corrected for you.
+- How much of the page stays visible above the keyboard is worked out from Safari's toolbar, not measured.
+- The status bar and Safari's inner-display bar are drawn from reference images and may differ in detail.
 
 ## Test
 

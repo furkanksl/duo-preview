@@ -14,7 +14,11 @@ final class Painter {
 
     private let device: MTLDevice
     private var surfaces: [Display: Surface] = [:]
-    private var controls: (layout: ScreenLayout, state: ScreenChrome.State, scale: CGFloat, image: CGImage)?
+    private struct Layer {
+        let layout: ScreenLayout, state: ScreenChrome.State, scale: CGFloat, image: CGImage
+    }
+    /// Kept apart so a sliding keyboard is drawn once and then only moved.
+    private var layers: [ScreenChrome.Part: Layer] = [:]
     private static let scale: CGFloat = 2
 
     init(device: MTLDevice) { self.device = device }
@@ -86,7 +90,7 @@ final class Painter {
     }
 
     /// Frees everything; the next paint makes what it needs again.
-    func release() { (surfaces, controls) = ([:], nil) }
+    func release() { (surfaces, layers) = ([:], [:]) }
 
     private func draw(_ page: CGImage, _ phone: PhoneScreen, in context: CGContext, scale: CGFloat) {
         let layout = phone.layout, bounds = CGRect(origin: .zero, size: layout.size)
@@ -94,20 +98,14 @@ final class Painter {
         context.fill(bounds)
         context.saveGState()
         context.clip(to: layout.page)
-        Self.upright(page, in: layout.page.offsetBy(dx: 0, dy: -phone.pan), context)
+        Self.upright(page, in: layout.page.offsetBy(dx: 0, dy: -phone.shownPan), context)
         context.restoreGState()
-        if controls == nil || controls!.layout != layout || controls!.state != phone.chromeState || controls!.scale != scale {
-            guard let layer = Self.context(Int(layout.size.width * scale), Int(layout.size.height * scale), opaque: false) else { return }
-            layer.translateBy(x: 0, y: CGFloat(layer.height))
-            layer.scaleBy(x: scale, y: -scale)
-            let previous = NSGraphicsContext.current
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: layer, flipped: true)
-            phone.chrome.draw()
-            NSGraphicsContext.current = previous
-            guard let image = layer.makeImage() else { return }
-            controls = (layout, phone.chromeState, scale, image)
+        let chrome = phone.chrome
+        if let still = layer(.still, of: chrome, scale) { Self.upright(still, in: bounds, context) }
+        if chrome.board != nil, let riding = layer(.riding, of: chrome, scale) {
+            // On whole pixels, so the letters stay sharp.
+            Self.upright(riding, in: bounds.offsetBy(dx: 0, dy: (chrome.sunk * scale).rounded() / scale), context)
         }
-        Self.upright(controls!.image, in: bounds, context)
         if phone.showsFinger, let finger = phone.finger {
             let spot = CGRect(x: finger.x - 17, y: finger.y - 17, width: 34, height: 34)
             context.setFillColor(gray: 0.55, alpha: 0.45)
@@ -116,6 +114,24 @@ final class Painter {
             context.setLineWidth(1.5)
             context.strokeEllipse(in: spot)
         }
+    }
+
+    private func layer(_ part: ScreenChrome.Part, of chrome: ScreenChrome, _ scale: CGFloat) -> CGImage? {
+        let layout = chrome.layout
+        var state = chrome.state
+        // How far the keyboard has come only matters to what doesn't move with it: a typed address, and the pill that appears at the end.
+        if part == .riding { state.rise = 1 } else if chrome.board?.address != true { state.rise = max(state.rise, 0.97) }
+        if let old = layers[part], old.layout == layout, old.state == state, old.scale == scale { return old.image }
+        guard let context = Self.context(Int(layout.size.width * scale), Int(layout.size.height * scale), opaque: false) else { return nil }
+        context.translateBy(x: 0, y: CGFloat(context.height))
+        context.scaleBy(x: scale, y: -scale)
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        chrome.draw(part)
+        NSGraphicsContext.current = previous
+        guard let image = context.makeImage() else { return nil }
+        layers[part] = Layer(layout: layout, state: state, scale: scale, image: image)
+        return image
     }
 
     private static func upright(_ image: CGImage, in rect: CGRect, _ context: CGContext) {

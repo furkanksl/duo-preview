@@ -85,6 +85,13 @@ final class Simulator: NSObject {
     @ObservationIgnored private var keyMonitor: Any?
 
     @ObservationIgnored private var focusAllowed: CFTimeInterval = 0
+    @ObservationIgnored private var rise = Move()
+    @ObservationIgnored private var lift = Move()
+    @ObservationIgnored private var slideLink: CADisplayLink?
+    @ObservationIgnored private var slideEnd: Task<Void, Never>?
+    /// The page as it last looked on the bent glass, for the keyboard to move over.
+    @ObservationIgnored private var latest: (tab: Tab, layout: ScreenLayout, page: CGImage)?
+    @ObservationIgnored private var lastShift: CFTimeInterval = 0
 
     init(assets: Assets, model: Model = .duo) throws {
         let configuration = WKWebViewConfiguration()
@@ -366,6 +373,7 @@ final class Simulator: NSObject {
             if glow[next] == nil { glow[next] = Spring(0) }
             collapsed = false
             dismissKeyboard()
+            endSlide()
         }
         let upright = roll.value < 0.5
         let landscape = display == .inner ? upright : !upright
@@ -462,6 +470,7 @@ final class Simulator: NSObject {
                 }
             }
             paintTask = nil
+            latest = nil
         }
     }
 
@@ -473,6 +482,7 @@ final class Simulator: NSObject {
         guard let page = try? await screenPage(settled: fresh) else { return false }
         // The phone may have switched displays, tabs or turned while WebKit was drawing.
         guard target == display, plan == phone.layout, tab === current else { unsettled = true; return true }
+        latest = (tab, plan, page)
         let texture = painter.paint(page, phone, on: target, turned: roll.value >= 0.5)
         if let texture {
             paints += 1
@@ -500,6 +510,7 @@ final class Simulator: NSObject {
         phone.chromeState.slide = 0
         phone.chromeState.edge = 0
         phone.pan = 0
+        endSlide()
         watchOcclusion()
         applyLayout()
         applyZoom()
@@ -538,41 +549,95 @@ final class Simulator: NSObject {
     // MARK: Keyboard
 
     private func showKeyboard() {
-        let mode = (current.focus["inputMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? current.focus["inputType"] as? String ?? "text"
-        var keyboard = ScreenChrome.Keyboard()
-        switch mode {
-        case "tel": keyboard.plane = .phone
-        case "numeric", "decimal": keyboard.plane = .pad
-        case "number": keyboard.plane = .numbers
-        case "email": keyboard.extras = ["@", "."]
-        case "url": keyboard.extras = ["/", ".com"]
-        default: break
-        }
-        keyboard.shift = current.focus["capital"] as? Bool ?? false
-        let hint = current.focus["returnKey"] as? String ?? ""
-        keyboard.returnLabel = !hint.isEmpty && hint != "enter" ? hint
-            : current.focus["search"] as? Bool == true ? "search" : current.focus["form"] as? Bool == true ? "go" : "return"
         guard phone.chromeState.tabs == nil else { return }
+        let next = Keyboard(field: current.focus)
+        let up = phone.chromeState.keyboard != nil
         phone.chromeState.draft = nil
-        phone.chromeState.keyboard = keyboard
+        phone.chromeState.keyboard = next
         applyLayout()
+        if !up { slideKeyboard(up: true) }
         Task { await revealFocus() }
+    }
+
+    /// One thing the keyboard moves, following Apple's spring.
+    private struct Move {
+        var from: CGFloat = 0, to: CGFloat = 0, start: CFTimeInterval = 0
+        func value(_ now: CFTimeInterval) -> CGFloat { from + (to - from) * Keyboard.travel(after: now - start) }
+        func done(_ now: CFTimeInterval) -> Bool { now - start >= Keyboard.duration }
+    }
+
+    private func slideKeyboard(up: Bool) {
+        let from = phone.chromeState.leaving == nil ? (up ? 0 : 1) : phone.chromeState.rise
+        rise = Move(from: from, to: up ? 1 : 0, start: CACurrentMediaTime())
+        // Set before the first frame, so the keyboard never flashes in its final place.
+        phone.chromeState.rise = from
+        followKeyboard()
+    }
+
+    private func movePage(to pan: CGFloat) {
+        let from = phone.shownPan
+        phone.pan = pan
+        guard from != pan else { return }
+        phone.shownPan = from
+        lift = Move(from: from, to: pan, start: CACurrentMediaTime())
+        followKeyboard()
+    }
+
+    private func followKeyboard() {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return endSlide() }
+        if slideLink == nil {
+            slideLink = phone.displayLink(target: self, selector: #selector(slideTick))
+            slideLink?.add(to: .main, forMode: .common)
+        }
+        // A hidden window gets no frames, but the keyboard still has to arrive.
+        slideEnd?.cancel()
+        slideEnd = Task {
+            try? await Task.sleep(for: .seconds(Keyboard.duration + 0.05))
+            if !Task.isCancelled { endSlide() }
+        }
+    }
+
+    @objc private func slideTick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        phone.chromeState.rise = rise.value(now)
+        phone.shownPan = lift.to == phone.pan ? lift.value(now) : phone.pan
+        if rise.done(now), lift.done(now) { return endSlide() }
+        // On the bent glass, a new picture of the page takes longer than a frame. Move the keyboard over the last one meanwhile.
+        guard phone.lowered || recorder != nil, let latest, latest.tab === current, latest.layout == phone.layout,
+              let texture = painter.paint(latest.page, phone, on: display, turned: roll.value >= 0.5) else { return }
+        paints += 1
+        device.show(texture, on: display)
+        film()
+    }
+
+    /// Puts everything where it is going at once.
+    private func endSlide() {
+        slideLink?.invalidate()
+        slideLink = nil
+        slideEnd?.cancel()
+        phone.shownPan = phone.pan
+        phone.chromeState.leaving = nil
+        phone.chromeState.rise = 1
     }
 
     private func revealFocus() async {
         guard let top = phone.chrome.keyboardTop, phone.chromeState.draft == nil else { return }
-        let need = try? await site.callAsyncJavaScript("return duoSite.reveal(visible)", arguments: ["visible": top - phone.layout.page.minY],
+        let need = try? await site.callAsyncJavaScript("return duoSite.reveal(visible, rate, seconds)",
+                                                       arguments: ["visible": top - phone.layout.page.minY, "rate": Keyboard.rate, "seconds": Keyboard.duration],
                                                        in: current.focusFrame, contentWorld: SiteBridge.world) as? Double
-        phone.pan = min(phone.layout.size.height - top, need ?? 0)
+        movePage(to: min(phone.layout.size.height - top, need ?? 0))
         configurePage()
         stir()
     }
 
     func dismissKeyboard() {
         guard phone.chromeState.keyboard != nil || phone.chromeState.draft != nil else { return }
+        let leaving = phone.chromeState.keyboard
+        slideKeyboard(up: false)
+        phone.chromeState.leaving = leaving
         phone.chromeState.keyboard = nil
         phone.chromeState.draft = nil
-        phone.pan = 0
+        movePage(to: 0)
         if current.focus["focused"] as? Bool == true {
             site.callAsyncJavaScript("duoSite.dismiss()", in: current.focusFrame, in: SiteBridge.world)
         }
@@ -592,7 +657,7 @@ final class Simulator: NSObject {
         case 53: dismissKeyboard(); return
         default:
             guard let text = event.characters, text.count == 1 else { return }
-            action = .key(phone.chromeState.keyboard?.shift == true ? text.uppercased() : text.lowercased())
+            action = .key(phone.chromeState.keyboard?.shift == .off ? text.lowercased() : text.uppercased())
         }
         phone.chromeState.pressed = action
         Task {
@@ -614,8 +679,15 @@ final class Simulator: NSObject {
         case .done: closeOverview()
         case .select(let id): if let tab = tabs.first(where: { $0.id == id }) { activate(tab) }
         case .close(let id): if let tab = tabs.first(where: { $0.id == id }) { close(tab) }
-        case .shift: phone.chromeState.keyboard?.shift.toggle()
-        case .plane(let plane): phone.chromeState.keyboard?.plane = plane; phone.chromeState.keyboard?.shift = false
+        case .shift:
+            // Twice in quick succession locks capitals.
+            let now = CACurrentMediaTime(), twice = now - lastShift < 0.35
+            lastShift = now
+            phone.chromeState.keyboard?.shift = twice ? .locked : phone.chromeState.keyboard?.shift == .off ? .on : .off
+        case .plane(let plane): phone.chromeState.keyboard?.plane = plane; phone.chromeState.keyboard?.shift = .off
+        case .emoji(let page): phone.chromeState.keyboard?.emoji = page
+        case .suggestion(let word):
+            Task { _ = try? await site.callAsyncJavaScript("duoSite.complete(word)", arguments: ["word": word], in: current.focusFrame, contentWorld: SiteBridge.world) }
         case .dismiss: dismissKeyboard()
         case .previousField, .nextField:
             focusAllowed = CACurrentMediaTime() + 1.5
@@ -623,7 +695,11 @@ final class Simulator: NSObject {
             site.callAsyncJavaScript("duoSite.step(step)", arguments: ["step": step], in: current.focusFrame, in: SiteBridge.world)
         case .key(let key):
             if phone.chromeState.draft != nil { typeAddress(key) } else { pageKey(key) }
-            phone.chromeState.keyboard?.shift = false
+            if phone.chromeState.keyboard?.shift == .on { phone.chromeState.keyboard?.shift = .off }
+            // A space or an apostrophe takes you back from the symbols to the letters.
+            if [" ", "'"].contains(key), [.numbers, .symbols].contains(phone.chromeState.keyboard?.plane), phone.chromeState.keyboard?.kind != .number {
+                phone.chromeState.keyboard?.plane = .letters
+            }
         case .delete:
             if phone.chromeState.draft != nil { addressCommand(#selector(NSResponder.deleteBackward(_:))) } else { pageKey("Backspace") }
         case .enter:
@@ -653,7 +729,9 @@ final class Simulator: NSObject {
         dismissKeyboard()
         phone.chromeState.draft = text
         phone.chromeState.draftSelected = !text.isEmpty
-        phone.chromeState.keyboard = .init(returnLabel: "go", extras: ["/", ".com"])
+        endSlide()
+        phone.chromeState.keyboard = Keyboard(kind: .webSearch, returnKey: .go, address: true)
+        slideKeyboard(up: true)
         window.makeFirstResponder(phone)
         stir()
     }
@@ -852,6 +930,7 @@ final class Simulator: NSObject {
         if let preset { (result["angle"], result["pose"]) = (Double(angle), preset.rawValue) }
         if let top = phone.chrome.keyboardTop { result["visibleHeight"] = top - phone.layout.page.minY }
         if let kind = current.focus["inputType"] as? String, !kind.isEmpty { result["inputType"] = kind }
+        if let board = phone.chromeState.keyboard { (result["keyboardType"], result["returnKey"]) = ("\(board.kind)", "\(board.returnKey)") }
         if case .some(.none) = current.viewportMeta { result["warning"] = "No viewport meta tag: Safari lays this page out 980px wide." }
         if let navigationError = current.navigationError { result["error"] = navigationError }
         return result
@@ -896,6 +975,9 @@ extension Simulator: WKScriptMessageHandler {
             // iOS ignores focus a page takes for itself; the keyboard only answers a person.
             if focused, CACurrentMediaTime() < focusAllowed || phone.chromeState.keyboard != nil { showKeyboard() }
             else if !focused, phone.chromeState.draft == nil { dismissKeyboard() }
+        case "typing":
+            guard tab === current, let before = body["before"] as? String, body["frame"] as? String == tab.focus["frame"] as? String else { return }
+            phone.chromeState.keyboard?.follow(before, field: tab.focus)
         case "scroll" where message.frameInfo.isMainFrame:
             guard tab === current, phone.chromeState.keyboard == nil else { return }
             collapsed = body["collapsed"] as? Bool ?? false
@@ -933,6 +1015,7 @@ extension Simulator: WKNavigationDelegate, WKUIDelegate {
         phone.chromeState.keyboard = nil
         phone.chromeState.draft = nil
         phone.pan = 0
+        endSlide()
         collapsed = false
         applyLayout()
         configurePage()

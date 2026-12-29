@@ -9,17 +9,8 @@ struct ScreenChrome {
     enum Action: Hashable {
         case back, forward, reload, stop, address, newTab, restore
         case tabs, done, select(Int), close(Int)
-        case key(String), shift, plane(Plane), delete, enter, dismiss, previousField, nextField
-    }
-
-    enum Plane: Hashable { case letters, numbers, symbols, pad, phone }
-
-    struct Keyboard: Equatable {
-        var plane = Plane.letters
-        var shift = false
-        var returnLabel = "return"
-        /// Extra keys beside the space bar for addresses.
-        var extras: [String] = []
+        case key(String), shift, plane(Keyboard.Plane), delete, enter, dismiss, previousField, nextField
+        case suggestion(String), emoji(Int)
     }
 
     /// A tab in the overview.
@@ -59,6 +50,9 @@ struct ScreenChrome {
         var draft: String?
         var draftSelected = false
         var keyboard: Keyboard?
+        /// The keyboard that is sliding away, and how far up it or the current one is, from 0 to 1.
+        var leaving: Keyboard?
+        var rise: CGFloat = 1
         var pressed: Action?
         var time = "9:41"
     }
@@ -68,18 +62,20 @@ struct ScreenChrome {
         let action: Action?
         /// How far outside its rectangle a control still accepts a touch.
         var slop: CGFloat = 4
+        /// Moves with the keyboard as it slides.
+        var rides = false
         let draw: (Bool) -> Void
     }
 
     let layout: ScreenLayout
     let state: State
-    private(set) var items: [Item] = []
+    var items: [Item] = []
     /// How far the tab overview can scroll, and how far it has.
     private(set) var overflow: CGFloat = 0
     private(set) var scrolled: CGFloat = 0
 
-    private let ink: NSColor
-    private let dark: Bool
+    let ink: NSColor
+    let dark: Bool
 
     init(layout: ScreenLayout, state: State) {
         self.layout = layout
@@ -94,7 +90,7 @@ struct ScreenChrome {
         if layout.display == .main {
             if let bar = layout.topBar { wideBar(bar) } else if layout.status != nil { bottomBar() }
         } else if let bar = layout.topBar { tabBar(bar) } else if state.tabs == nil { bottomPill() }
-        if state.keyboard != nil { keyboard() }
+        keyboard()
         if state.edge != 0 { edgeArrow() }
     }
 
@@ -116,39 +112,38 @@ struct ScreenChrome {
         return !layout.page.contains(point) || action(at: point) != nil
     }
 
-    // MARK: Keyboard metrics
-
-    private var keysHeight: CGFloat {
-        switch (layout.size.width, layout.size.height) {
-        case (_, ..<400): return 190
-        case (_, ..<500): return 214
-        case (900..., _): return 318
-        case (600..., _): return 330
-        default: return 284
-        }
-    }
-
-    private var accessoryHeight: CGFloat { state.draft == nil ? (layout.size.height < 400 ? 46 : 52) : (layout.topBar == nil ? 62 : 0) }
-
-    /// Where the page stops being visible while the keyboard is up.
-    var keyboardTop: CGFloat? { state.keyboard == nil ? nil : layout.size.height - keysHeight - accessoryHeight }
-
     // MARK: Drawing
 
     /// Paints into the current graphics context, which must be flipped and in CSS pixels.
-    func draw() {
+    /// The keyboard and its toolbar, or everything they slide over.
+    enum Part { case still, riding }
+
+    func draw(_ part: Part? = nil) {
+        if part == .riding {
+            for item in items where item.rides { item.draw(item.action != nil && item.action == state.pressed) }
+            return
+        }
         // Overlap the page by a hair, so no seam shows when the screen is scaled to a fraction of a pixel.
         state.background.setFill()
         if let strip = layout.strip { CGRect(x: strip.minX - 0.8, y: strip.minY, width: strip.width + 0.8, height: strip.height).fill() }
         for bar in [layout.topBar, layout.status].compactMap(\.self) { CGRect(x: bar.minX, y: bar.minY, width: bar.width, height: bar.height + 0.8).fill() }
-        for item in items { item.draw(item.action != nil && item.action == state.pressed) }
+        let sunk = sunk
+        for item in items {
+            if part == .still, item.rides { continue }
+            let pressed = item.action != nil && item.action == state.pressed
+            guard item.rides, sunk > 0 else { item.draw(pressed); continue }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.translateBy(x: 0, y: sunk)
+            item.draw(pressed)
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
-    private mutating func add(_ rect: CGRect, _ action: Action? = nil, slop: CGFloat = 4, _ draw: @escaping (Bool) -> Void) {
+    mutating func add(_ rect: CGRect, _ action: Action? = nil, slop: CGFloat = 4, _ draw: @escaping (Bool) -> Void) {
         items.append(Item(rect: rect, action: action, slop: slop, draw: draw))
     }
 
-    private func glass(_ rect: CGRect, radius: CGFloat, pressed: Bool = false, solid: Bool = false) {
+    func glass(_ rect: CGRect, radius: CGFloat, pressed: Bool = false, solid: Bool = false) {
         let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
@@ -171,7 +166,7 @@ struct ScreenChrome {
         rim.stroke()
     }
 
-    private func symbol(_ name: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor? = nil) {
+    func symbol(_ name: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor? = nil) {
         let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
             .applying(.init(paletteColors: [color ?? ink]))
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -181,7 +176,7 @@ struct ScreenChrome {
         image.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    private func text(_ string: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight = .regular,
+    func text(_ string: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight = .regular,
                       color: NSColor? = nil, highlight: Bool = false, caret: Bool = false, tail: Bool = false) {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = tail ? .byTruncatingHead : .byTruncatingTail
@@ -231,6 +226,9 @@ struct ScreenChrome {
         symbol("wifi", in: CGRect(x: centre.x, y: centre.y, width: 0, height: 0), size: radius * 0.72, weight: .semibold)
     }
 
+    /// The keyboard hides Safari's controls once it is up. Until then they show behind it.
+    private var covered: Bool { state.keyboard != nil && state.rise == 1 }
+
     private mutating func round(_ centre: CGPoint, _ name: String, _ action: Action?, enabled: Bool = true) {
         let rect = CGRect(x: centre.x - 24.5, y: centre.y - 24.5, width: 49, height: 49)
         let me = self
@@ -257,7 +255,7 @@ struct ScreenChrome {
                 NSBezierPath(ovalIn: CGRect(x: lens.x - 4, y: lens.y - 5, width: 6, height: 6)).fill()
             }
         }
-        guard state.keyboard == nil || strip.height > 500 else { return }
+        guard !covered || strip.height > 500 else { return }
         let first: CGFloat = top + (short ? 98 : 115)
         if state.tabs == nil {
             round(CGPoint(x: x, y: first), "chevron.left", .back, enabled: state.canGoBack)
@@ -265,7 +263,7 @@ struct ScreenChrome {
                 round(CGPoint(x: x, y: first + (short ? 56 : 60)), "chevron.right", .forward)
             }
         }
-        guard state.keyboard == nil else { return }
+        guard !covered else { return }
         // New tab and tabs share one capsule at the foot of the strip.
         let foot = short ? CGRect(x: x - 24.5, y: 252, width: 49, height: 100)
             : CGRect(x: x - 24.5, y: strip.height - 134, width: 49, height: 101)
@@ -297,7 +295,8 @@ struct ScreenChrome {
             round(CGPoint(x: 332, y: 786), "checkmark", .done)
             return
         }
-        guard state.keyboard == nil, !layout.minimised else { return bottomPill() }
+        guard state.draft == nil, !layout.minimised else { return bottomPill() }
+        guard !covered else { return }
         round(CGPoint(x: 58, y: 786), "chevron.left", .back, enabled: state.canGoBack)
         if state.canGoForward { round(CGPoint(x: 113, y: 786), "chevron.right", .forward) }
         let left: CGFloat = state.canGoForward ? 145 : 89.7
@@ -341,7 +340,7 @@ struct ScreenChrome {
     private mutating func bottomPill() {
         let page = layout.page
         let me = self
-        if state.keyboard != nil, state.draft == nil { return }
+        if covered, state.draft == nil { return }
         if layout.minimised, state.draft == nil {
             let label = Self.shortAddress(state.url)
             let width = min(page.width - 60, max(120, CGFloat(label.count) * 8 + 40))
@@ -352,7 +351,9 @@ struct ScreenChrome {
             }
             return
         }
-        let y = keyboardTop.map { $0 + 8 } ?? page.maxY - 79.5
+        // While an address is typed the field rides on the keyboard.
+        let rest = page.maxY - 79.5
+        let y = board?.address == true ? rest + (grid.bar(board!).minY - rest) * state.rise : rest
         addressField(CGRect(x: page.minX + 22, y: y, width: page.width - 45, height: 47.5), icon: "list.bullet")
     }
 
@@ -572,135 +573,6 @@ struct ScreenChrome {
             let grey = NSColor.gray
             me.symbol("safari", in: CGRect(x: rect.midX, y: rect.midY - 22, width: 0, height: 0), size: 46, weight: .light, color: grey)
             me.text("Start Page", in: CGRect(x: rect.minX, y: rect.midY + 18, width: rect.width, height: 24), size: 15, weight: .medium, color: grey)
-        }
-    }
-
-    // MARK: Keyboard
-
-    private mutating func keyboard() {
-        guard let board = state.keyboard, let top = keyboardTop else { return }
-        let me = self
-        let size = layout.size
-        let panel = CGRect(x: 0, y: size.height - keysHeight, width: size.width, height: keysHeight + 30)
-        let base = dark ? NSColor(white: 0.13, alpha: 0.98) : NSColor(red: 0.89, green: 0.9, blue: 0.92, alpha: 0.98)
-        items.insert(Item(rect: panel, action: nil) { _ in
-            NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = .black.withAlphaComponent(0.12)
-            shadow.shadowBlurRadius = 18
-            shadow.set()
-            base.setFill()
-            NSBezierPath(roundedRect: panel, xRadius: 28, yRadius: 28).fill()
-            NSGraphicsContext.restoreGraphicsState()
-        }, at: max(0, items.count - (state.draft == nil ? 0 : 1)))
-
-        if state.draft == nil {
-            let arrows = CGRect(x: 12, y: top + 2, width: 88, height: 42)
-            let done = CGRect(x: size.width - 54, y: top + 2, width: 42, height: 42)
-            add(arrows) { _ in me.glass(arrows, radius: 21) }
-            for (offset, name, action) in [(0.0, "chevron.up", Action.previousField), (44.0, "chevron.down", .nextField)] {
-                let rect = CGRect(x: arrows.minX + offset, y: arrows.minY, width: 44, height: 42)
-                add(rect, action, slop: 0) { pressed in me.symbol(name, in: rect, size: 16, color: pressed ? me.ink.withAlphaComponent(0.4) : nil) }
-            }
-            add(done, .dismiss) { pressed in
-                me.glass(done, radius: 21, pressed: pressed)
-                me.symbol("checkmark", in: done, size: 17, weight: .medium)
-            }
-        }
-
-        let wide = size.width > 600
-        let margin: CGFloat = wide ? 22 : 9
-        let gap: CGFloat = wide ? 10 : 7
-        let foot: CGFloat = size.height < 500 ? 16 : 30
-        let rowGap: CGFloat = size.height < 500 ? 7 : 11
-        let height = (keysHeight - 14 - foot - rowGap * 3) / 4
-        func row(_ index: Int) -> CGFloat { panel.minY + 14 + CGFloat(index) * (height + rowGap) }
-
-        if board.plane == .pad || board.plane == .phone {
-            let width = min(size.width - margin * 2, 420)
-            let start = (size.width - width) / 2, cell = (width - gap * 2) / 3
-            let keys = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], [board.plane == .phone ? "+" : ".", "0", "\u{8}"]]
-            for (r, line) in keys.enumerated() {
-                for (c, key) in line.enumerated() {
-                    let rect = CGRect(x: start + CGFloat(c) * (cell + gap), y: row(r), width: cell, height: height)
-                    if key == "\u{8}" { self.key(rect, .delete, symbol: "delete.left") } else { self.key(rect, .key(key), label: key, size: 25) }
-                }
-            }
-            return
-        }
-
-        let unit = (size.width - margin * 2 - gap * 9) / 10
-        let rows: [String]
-        switch board.plane {
-        case .numbers: rows = ["1234567890", "-/:;()$&@\"", ".,?!'"]
-        case .symbols: rows = ["[]{}#%^*+=", "_\\|~<>€£¥•", ".,?!'"]
-        default: rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
-        }
-        let fontSize: CGFloat = height > 44 ? 25 : 22
-        for (r, line) in rows.enumerated() {
-            let wideKeys = r == 2 && line.count == 5
-            let width = wideKeys ? (unit * 7 + gap * 6 - gap * 4) / 5 : unit
-            let total = CGFloat(line.count) * width + CGFloat(line.count - 1) * gap
-            for (c, character) in line.enumerated() {
-                let shown = board.shift ? character.uppercased() : String(character)
-                let rect = CGRect(x: (size.width - total) / 2 + CGFloat(c) * (width + gap), y: row(r), width: width, height: height)
-                key(rect, .key(shown), label: shown, size: fontSize)
-            }
-        }
-        let side = unit * 1.5 - gap * 0.5
-        let shift = CGRect(x: margin, y: row(2), width: side, height: height)
-        switch board.plane {
-        case .letters: key(shift, .shift, symbol: board.shift ? "shift.fill" : "shift")
-        case .numbers: key(shift, .plane(.symbols), label: "#+=", size: 16)
-        default: key(shift, .plane(.numbers), label: "123", size: 16)
-        }
-        key(CGRect(x: size.width - margin - side, y: row(2), width: side, height: height), .delete, symbol: "delete.left")
-
-        let end = unit * 2.4
-        let letters = board.plane == .letters
-        key(CGRect(x: margin, y: row(3), width: end, height: height), .plane(letters ? .numbers : .letters), label: letters ? "123" : "ABC", size: 16)
-        let enter = CGRect(x: size.width - margin - end, y: row(3), width: end, height: height)
-        let me2 = self
-        add(enter, .enter, slop: rowGap / 2) { pressed in
-            let prominent = board.returnLabel != "return"
-            me2.cap(enter, pressed: pressed, fill: prominent ? .systemBlue : nil)
-            if prominent, board.returnLabel != "go" {
-                me2.text(board.returnLabel, in: enter, size: 16, color: .white)
-            } else {
-                me2.symbol(prominent ? "arrow.right" : "return.left", in: enter, size: 18, color: prominent ? .white : nil)
-            }
-        }
-        var x = margin + end + gap
-        let extra = unit * 1.1
-        let spaceEnd = enter.minX - gap - CGFloat(board.extras.count) * (extra + gap)
-        key(CGRect(x: x, y: row(3), width: spaceEnd - x, height: height), .key(" "), label: "", size: 16)
-        x = spaceEnd + gap
-        for label in board.extras {
-            key(CGRect(x: x, y: row(3), width: extra, height: height), .key(label), label: label, size: label.count > 1 ? 15 : 20)
-            x += extra + gap
-        }
-    }
-
-    private func cap(_ rect: CGRect, pressed: Bool, fill: NSColor? = nil) {
-        let path = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = .black.withAlphaComponent(dark ? 0.4 : 0.14)
-        shadow.shadowBlurRadius = 1
-        shadow.shadowOffset = CGSize(width: 0, height: -1)
-        shadow.set()
-        let rest = fill ?? (dark ? NSColor(white: 0.32, alpha: 1) : .white)
-        (pressed ? rest.blended(withFraction: 0.28, of: dark ? .white : NSColor(white: 0.45, alpha: 1)) ?? rest : rest).setFill()
-        path.fill()
-        NSGraphicsContext.restoreGraphicsState()
-    }
-
-    private mutating func key(_ rect: CGRect, _ action: Action, label: String? = nil, symbol name: String? = nil, size: CGFloat = 18) {
-        let me = self
-        add(rect, action, slop: 6) { pressed in
-            me.cap(rect, pressed: pressed)
-            if let label { me.text(label, in: rect, size: size) }
-            if let name { me.symbol(name, in: rect, size: size) }
         }
     }
 }

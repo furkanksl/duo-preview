@@ -22,7 +22,9 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     var chromeState = ScreenChrome.State() { didSet { if chromeState != oldValue { refreshChrome() } } }
     private(set) var chrome: ScreenChrome
     /// How far the page has been pushed up to keep a field clear of the keyboard.
-    var pan: CGFloat = 0 { didSet { if pan != oldValue { arrange() } } }
+    var pan: CGFloat = 0 { didSet { shownPan = pan } }
+    /// Where the page is on its way there.
+    var shownPan: CGFloat = 0 { didSet { if shownPan != oldValue { arrange() } } }
     var onAction: (ScreenChrome.Action) -> Void = { _ in }
     var onTouch: () -> Void = {}
     /// The address bar was swiped this far from where it rests, and whether the finger has left it.
@@ -86,7 +88,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         content.setBoundsSize(layout.size)
         pageClip.frame = CGRect(x: layout.page.minX, y: layout.page.minY, width: layout.page.width,
                                 height: min(layout.page.height, layout.size.height - layout.page.minY))
-        site.frame = CGRect(x: 0, y: -pan, width: layout.page.width, height: layout.page.height)
+        site.frame = CGRect(x: 0, y: -shownPan, width: layout.page.width, height: layout.page.height)
         // Order matters: WebKit rejects a minimum larger than the current maximum.
         site.obscuredContentInsets = NSEdgeInsets(top: 0, left: 0, bottom: layout.obscured, right: 0)
         site.setMinimumViewportInset(NSEdgeInsets(top: 0, left: 0, bottom: layout.leastObscured, right: 0),

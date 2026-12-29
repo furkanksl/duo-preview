@@ -116,22 +116,53 @@ enum SiteBridge {
       }
 
       const frame = Date.now().toString(36) + Math.random().toString(36);
-      let previous = null;
+      let previous = null, glide = null;
       function report() {
         const element = active();
         const current = editable(element) && element.inputMode !== 'none' ? element : null;
         if (current === previous) return;
         previous = current;
-        const value = current?.value ?? current?.textContent ?? '';
-        const capital = current && !value && !['email', 'url', 'password', 'tel', 'number'].includes(current.type) &&
-          !['none', 'off'].includes(current.getAttribute('autocapitalize')) && !['email', 'url'].includes(current.inputMode);
+        written = null;
+        const fields = current ? fieldList() : [], place = fields.indexOf(current);
+        const complete = (current?.getAttribute('autocomplete') || '').toLowerCase(), form = current?.form;
+        // iOS offers saved passwords beside the user name as well, but not where a new account is being made.
+        const secret = form && [...form.elements].find(element => element.type === 'password');
+        const login = current?.type === 'password' || /username|current-password/.test(complete) && !(secret && /new-password/.test(secret.autocomplete)) ||
+          !!secret && !/new-password/.test(secret.autocomplete) && ['text', 'email', 'tel'].includes(current.type) &&
+          fields.filter(field => field.form === form && field.type !== 'password').at(-1) === current;
         post({
           type: 'focus', focused: !!current, frame,
           inputType: current?.type || (current ? 'text' : ''), inputMode: current?.inputMode || '',
-          returnKey: current?.enterKeyHint || '', search: current?.type === 'search', form: !!current?.form && current?.type !== 'textarea',
-          capital: !!capital
+          returnKey: current?.enterKeyHint || '',
+          action: !!form?.getAttribute('action') && current.type !== 'textarea',
+          digits: ['[0-9]*', '\\d*'].includes(current?.getAttribute?.('pattern')), login,
+          corrects: !!current && current.getAttribute('autocorrect') !== 'off' && current.spellcheck !== false,
+          capitals: (current?.getAttribute('autocapitalize') || form?.getAttribute('autocapitalize') || 'sentences').toLowerCase(),
+          before: before(current), previous: place > 0, next: place >= 0 && place < fields.length - 1
         });
       }
+      function fieldList() {
+        return [...document.querySelectorAll('input, textarea, select, [contenteditable=true]')]
+          .filter(element => (editable(element) || element.matches('select')) && element.getClientRects().length);
+      }
+      // The last few letters before the caret, for suggestions and capitals. Never those of a password.
+      let written = null;
+      function before(element) {
+        if (!element || element.type === 'password') return '';
+        if (element.isContentEditable) {
+          const {anchorNode: node, anchorOffset: offset} = getSelection();
+          return node?.nodeType === 3 ? node.data.slice(Math.max(0, offset - 60), offset) : '';
+        }
+        const caret = element.selectionStart;
+        return caret === null ? element.value.slice(-60) : element.value.slice(Math.max(0, caret - 60), caret);
+      }
+      const typed = () => {
+        if (!previous || previous.type === 'password' || previous !== active()) return;
+        const text = before(previous);
+        if (text !== written) post({type: 'typing', before: written = text, frame});
+      };
+      document.addEventListener('input', typed, true);
+      document.addEventListener('selectionchange', typed);
       document.addEventListener('focusin', report, true);
       document.addEventListener('focusout', () => setTimeout(report, 0), true);
 
@@ -342,22 +373,46 @@ enum SiteBridge {
             overflowsHorizontally: root.scrollWidth > innerWidth, elements};
         },
         // Distance the page must rise for the focused field to clear the keyboard.
-        reveal(visible) {
+        reveal(visible, rate, seconds) {
           const element = active();
           if (!editable(element)) return 0;
           let box = element.getBoundingClientRect();
           const wanted = Math.min(box.bottom + 14, box.top + visible - 14);
           if (wanted <= visible && box.top >= 0) return 0;
+          const start = scrollY;
           scrollBy({top: box.top < 0 ? box.top - 14 : wanted - visible, behavior: 'instant'});
           box = element.getBoundingClientRect();
-          return Math.max(0, Math.min(box.bottom + 14, box.top + visible - 14) - visible);
+          const short = Math.max(0, Math.min(box.bottom + 14, box.top + visible - 14) - visible), end = scrollY;
+          // The page glides there with the keyboard.
+          if (end !== start && !matchMedia('(prefers-reduced-motion: reduce)').matches && document.visibilityState === 'visible') {
+            const began = performance.now(), run = glide = {};
+            const step = now => {
+              if (run !== glide) return;
+              const t = Math.max(0, now - began) / 1000, rest = t >= seconds ? 0 : (1 + rate * t) * Math.exp(-rate * t);
+              scrollTo({top: end - (end - start) * rest, behavior: 'instant'});
+              if (rest) requestAnimationFrame(step); else glide = null;
+            };
+            scrollTo({top: start, behavior: 'instant'});
+            requestAnimationFrame(step);
+            // Frames stop while the window is hidden.
+            setTimeout(() => { if (run === glide) { glide = null; scrollTo({top: end, behavior: 'instant'}); } }, seconds * 1000 + 60);
+          }
+          return short;
         },
         dismiss() { active()?.blur(); report(); },
         step(direction) {
-          const fields = [...document.querySelectorAll('input, textarea, select, [contenteditable=true]')]
-            .filter(element => (editable(element) || element.matches('select')) && element.getClientRects().length);
+          const fields = fieldList();
           const next = fields[fields.indexOf(active()) + direction];
           if (next) { next.focus(); report(); }
+        },
+        /// Swaps the word being typed for a suggestion.
+        complete(word) {
+          const element = active();
+          if (!editable(element)) return;
+          const count = before(element).match(/[\\p{L}\\p{N}'’]*$/u)[0].length;
+          if (element.isContentEditable) for (let i = 0; i < count; i++) getSelection().modify('extend', 'backward', 'character');
+          else element.setSelectionRange(element.selectionStart - count, element.selectionStart);
+          document.execCommand('insertText', false, word + ' ');
         },
         key(key, isText) {
           const element = active();

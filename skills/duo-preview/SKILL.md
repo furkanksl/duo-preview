@@ -9,6 +9,8 @@ description: Test a website on a simulated iPhone Duo (foldable) or iPhone 13 on
 
 The person may be using the same window. Run `duo tabs` and `duo state` first, work in a tab of your own, and put the phone back as you found it. Send one command at a time: they all act on the current tab.
 
+While a field is focused, `duo state` says which keyboard Safari would show (`keyboardType`, `returnKey`) and how much of the page stays above it (`visibleHeight`). Use it to check `type`, `inputmode` and `enterkeyhint`.
+
 ## Tabs
 
 ```sh
