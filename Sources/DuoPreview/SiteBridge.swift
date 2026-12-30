@@ -213,7 +213,7 @@ enum SiteBridge {
       document.addEventListener('focusout', () => setTimeout(report, 0), true);
 
       const style = document.createElement('style');
-      style.textContent = '::-webkit-scrollbar { display: none !important } html { -webkit-tap-highlight-color: transparent }';
+      style.textContent = '::-webkit-scrollbar { display: none !important } ::-webkit-resizer { background: transparent !important } html { -webkit-tap-highlight-color: transparent }';
       const install = () => document.documentElement?.append(style);
       document.documentElement ? install() : addEventListener('DOMContentLoaded', install, {once: true});
 

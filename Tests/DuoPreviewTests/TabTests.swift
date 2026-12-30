@@ -67,6 +67,31 @@ struct TabTests {
         #expect(simulator.tabs.count == 1 && simulator.current.blank && phone.chromeState.tabs == nil)
     }
 
+    @Test func theOpenDuoShowsItsTabsInARow() async throws {
+        let simulator = try await ready(), phone = simulator.phone
+        defer { simulator.window.close() }
+        simulator.setAngle(180, live: false)
+        try await simulator.waitForPose()
+        let alone = phone.layout.viewport.height
+        #expect(!phone.chrome.items.contains { $0.action == .close(1) })
+
+        try await press(simulator, .newTab)
+        phone.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(phone.layout.viewport.height == alone - 42)
+        try await press(simulator, .select(1))
+        #expect(simulator.current.id == 1)
+        // The page has to hear about it, not just the drawing.
+        var inner = 0.0
+        for _ in 0..<30 where inner != alone - 42 {
+            inner = try await simulator.site.evaluateJavaScript("innerHeight") as? Double ?? 0
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let wanted = Double(alone) - 42
+        #expect(inner == wanted)
+        try await press(simulator, .close(1))
+        #expect(simulator.tabs.map(\.id) == [2] && phone.layout.viewport.height == alone)
+    }
+
     @Test func swipingTheAddressBarChangesTabs() async throws {
         let simulator = try await ready()
         defer { simulator.window.close() }

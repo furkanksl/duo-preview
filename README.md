@@ -36,7 +36,7 @@ To update, run `git pull` and then `./scripts/run` again. `./scripts/build` buil
 | Go somewhere | ⌘L, or tap the address on the phone. `localhost:3000` and `:3000` both work |
 | Open a tab | `+` on the phone, or ⌘T. Links that open a new window get their own tab |
 | See all tabs | The squares button on the phone, or ⇧⌘\. Tap a card to switch, × to close |
-| Switch tabs | Swipe the address bar sideways, or ⇧⌘[ and ⇧⌘]. Swiping past the last tab opens a new one |
+| Switch tabs | Tap one in the row on an open Duo or an iPhone 13 on its side, swipe the address bar sideways, or ⇧⌘[ and ⇧⌘]. Swiping past the last tab opens a new one |
 | Go back or forward | Swipe in from the left or right edge of the page, or use the arrows |
 | Inspect | Right-click the page when the phone is flat, or use Safari's Develop menu |
 | Save a screenshot | ⌘S, to the Desktop |
@@ -53,6 +53,8 @@ These match the sizes Apple published for [Safari 27.1](https://webkit.org/blog/
 | Inner, portrait | 669 | 867 | 902 |
 | Inner, landscape | 951 | 585 | 620 |
 | Inner, split | 385 | 571 | 609 |
+
+With two or more tabs open, the open Duo shows them in a row under the address bar, as Safari does. That takes another 42 points off the small height: 825 in portrait and 543 in landscape. The row was measured in landscape on Apple's simulator; portrait assumes the same.
 
 The iPhone 13's were measured in Safari 27.0 on Apple's own simulator:
 
@@ -124,7 +126,7 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 - The second window in Split is a placeholder.
 - The keyboard is a drawing of iOS's, in English. Its layouts, sizes and motion were measured on Apple's simulators. The microphone is only for show, suggestions come from the Mac's dictionary, and nothing is corrected for you.
 - How much of the page stays visible above the keyboard is worked out from Safari's toolbar, not measured.
-- The status bar and Safari's inner-display bar are drawn from reference images and may differ in detail.
+- Safari's bar on the open Duo was measured in landscape. Its portrait and scrolled-down versions may differ in detail, and the bookmarks button is only for show.
 
 ## Test
 

@@ -55,6 +55,7 @@ extension Simulator {
         }
         tabs.removeAll { $0 === tab }
         tab.release()
+        applyLayout()
         publish()
     }
 
@@ -91,6 +92,28 @@ extension Simulator {
         let awake = tabs.filter { $0.view != nil }.count
         let idle = tabs.filter { $0 !== current && $0.view != nil && $0.navigation == nil && $0.navigationError == nil && !$0.blank }
         for tab in idle.sorted(by: { $0.used < $1.used }).prefix(max(0, awake - Self.liveTabs)) { tab.sleep() }
+    }
+
+    // MARK: Icons
+
+    /// Fetches the site's icon for the row of tabs.
+    func loadIcon(_ tab: Tab) {
+        guard let view = tab.view else { return }
+        Task {
+            let find = """
+            const links = [...document.querySelectorAll('link[rel~=icon]')].filter(link => !link.media || matchMedia(link.media).matches);
+            return links.pop()?.href || (location.protocol.startsWith('http') ? new URL('/favicon.ico', location).href : null);
+            """
+            let found = try? await view.callAsyncJavaScript(find, contentWorld: SiteBridge.world) as? String
+            let url = found.flatMap { URL(string: $0) }
+            guard tab.view === view, url == nil || url != tab.iconURL else { return }
+            tab.iconURL = url
+            var icon: NSImage?
+            if let url, let (data, _) = try? await URLSession.shared.data(from: url) { icon = NSImage(data: data) }
+            guard tab.iconURL == url else { return }
+            tab.icon = icon
+            publish()
+        }
     }
 
     // MARK: Overview

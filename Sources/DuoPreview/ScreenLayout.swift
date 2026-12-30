@@ -41,7 +41,7 @@ struct ScreenLayout: Equatable {
     var safeArea = NSEdgeInsets()
 
     static func == (a: ScreenLayout, b: ScreenLayout) -> Bool {
-        a.name == b.name && a.page == b.page && a.minimised == b.minimised && NSEdgeInsetsEqual(a.safeArea, b.safeArea)
+        a.name == b.name && a.page == b.page && a.minimised == b.minimised && a.mostObscured == b.mostObscured && NSEdgeInsetsEqual(a.safeArea, b.safeArea)
     }
 
     /// What the page sees as innerWidth x innerHeight.
@@ -49,8 +49,12 @@ struct ScreenLayout: Equatable {
 
     static let stripWidth: CGFloat = 84
 
+    /// The open iPhone Duo's bar while it is tall, and with the row of tabs that two or more add to it.
+    /// Apple's table is for one tab. The row was measured in Safari on Apple's simulator, held sideways.
+    static let tallBar: CGFloat = 84, tallBarWithTabs: CGFloat = 126
+
     /// `edgeToEdge` is for pages that ask to run under the notch with `viewport-fit=cover`.
-    init(display: Display, landscape: Bool, split: Bool = false, minimised: Bool, edgeToEdge: Bool = false) {
+    init(display: Display, landscape: Bool, split: Bool = false, minimised: Bool, edgeToEdge: Bool = false, manyTabs: Bool = false) {
         self.minimised = minimised
         self.display = display
         switch display {
@@ -91,11 +95,11 @@ struct ScreenLayout: Equatable {
             name = landscape ? "Inner landscape" : "Inner portrait"
             // The web view keeps its large-viewport height and slides down when the bar is tall, so
             // the part hanging below the glass is what separates svh from lvh.
-            let bar: CGFloat = minimised ? 49 : 84
+            let tall = manyTabs ? Self.tallBarWithTabs : Self.tallBar, bar = minimised ? 49 : tall
             page = CGRect(x: 0, y: bar, width: size.width, height: size.height - 49)
             topBar = CGRect(x: 0, y: 0, width: size.width, height: bar)
             (strip, neighbour) = (nil, nil)
-            (leastObscured, mostObscured) = (0, 35)
+            (leastObscured, mostObscured) = (0, tall - 49)
         }
         obscured = minimised ? leastObscured : mostObscured
     }

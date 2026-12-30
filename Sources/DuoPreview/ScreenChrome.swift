@@ -26,7 +26,7 @@ struct ScreenChrome {
         }
     }
 
-    struct Label: Equatable { let id: Int; let title: String; let current: Bool }
+    struct Label: Equatable { let id: Int; let title: String; var icon: NSImage?; let current: Bool }
 
     struct State: Equatable {
         /// The current tab has nothing loaded, so Safari shows its start page.
@@ -37,7 +37,7 @@ struct ScreenChrome {
         var slide: CGFloat = 0
         /// How far a swipe has come in from the left of the page, or from the right if negative.
         var edge: CGFloat = 0
-        /// Every tab's title, for the row Safari shows above a landscape page.
+        /// Every tab's title, for the row Safari shows above a wide page.
         var row: [Label] = []
         /// The tab overview, or nil when it is closed.
         var tabs: [Card]?
@@ -207,11 +207,10 @@ struct ScreenChrome {
 
     // MARK: Safari
 
-    /// Safari shows just the site, not the full address.
+    /// Safari shows just the site, without even the port.
     static func shortAddress(_ url: String) -> String {
         guard url != Assets.demoAddress, let parts = URLComponents(string: url), let host = parts.host else { return url }
-        let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        return parts.port.map { "\(name):\($0)" } ?? name
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     private func status(centre x: CGFloat, y: CGFloat) {
@@ -239,11 +238,11 @@ struct ScreenChrome {
     /// The keyboard hides Safari's controls once it is up. Until then they show behind it.
     private var covered: Bool { state.keyboard != nil && state.rise == 1 || state.under != nil }
 
-    private mutating func round(_ centre: CGPoint, _ name: String, _ action: Action?, enabled: Bool = true) {
-        let rect = CGRect(x: centre.x - 24.5, y: centre.y - 24.5, width: 49, height: 49)
+    private mutating func round(_ centre: CGPoint, _ name: String, _ action: Action?, enabled: Bool = true, size: CGFloat = 49) {
+        let rect = CGRect(x: centre.x - size / 2, y: centre.y - size / 2, width: size, height: size)
         let me = self
         add(rect, enabled ? action : nil) { pressed in
-            me.glass(rect, radius: 24.5, pressed: pressed)
+            me.glass(rect, radius: size / 2, pressed: pressed)
             me.symbol(name, in: rect, size: 19, color: enabled ? nil : me.ink.withAlphaComponent(0.28))
         }
     }
@@ -327,23 +326,46 @@ struct ScreenChrome {
         addressField(CGRect(x: 262.5, y: 10, width: 318.5, height: 44), icon: "list.bullet")
 
         let track = CGRect(x: 57, y: 64.5, width: 730, height: 35)
+        tabRow(track)
+    }
+
+    /// Every tab side by side, with the site's icon, or the cross on the current one.
+    private mutating func tabRow(_ track: CGRect) {
+        let me = self
         add(track) { _ in
             me.ink.withAlphaComponent(0.09).setFill()
-            NSBezierPath(roundedRect: track, xRadius: 17.5, yRadius: 17.5).fill()
+            NSBezierPath(roundedRect: track, xRadius: track.height / 2, yRadius: track.height / 2).fill()
         }
-        // Six fit; with more, keep the current one in sight.
-        let count = min(6, state.row.count), current = state.row.firstIndex(where: \.current) ?? 0
-        let first = max(0, min(current - count / 2, state.row.count - count))
+        // With more than fit, keep the current one in sight.
+        let count = min(Int(track.width / 120), state.row.count), current = state.row.firstIndex(where: \.current) ?? 0
+        guard count > 0 else { return }
+        let first = max(0, min(current - count / 2, state.row.count - count)), width = track.width / CGFloat(count)
         for (place, tab) in state.row[first..<first + count].enumerated() {
-            let width = track.width / CGFloat(count)
-            let rect = CGRect(x: track.minX + CGFloat(place) * width, y: track.minY, width: width, height: track.height).insetBy(dx: 2, dy: 2)
+            let cell = CGRect(x: track.minX + CGFloat(place) * width, y: track.minY, width: width, height: track.height)
+            let rect = cell.insetBy(dx: 1.5, dy: 1.5), mark = CGRect(x: cell.minX + 10, y: cell.midY - 8, width: 16, height: 16)
             add(rect, tab.current ? nil : .select(tab.id), slop: 0) { pressed in
                 if tab.current { me.glass(rect, radius: rect.height / 2) }
-                me.text(tab.title, in: rect.insetBy(dx: 32, dy: 0), size: 13, weight: .medium, color: pressed ? me.ink.withAlphaComponent(0.4) : nil)
+                let faint = pressed ? me.ink.withAlphaComponent(0.4) : nil
+                me.text(tab.title, in: CGRect(x: cell.minX + 33.5, y: cell.minY, width: width - 43, height: cell.height), size: 13, weight: .medium, color: faint)
+                if tab.current, me.state.row.count > 1 { return }
+                guard let icon = tab.icon else { return me.symbol("globe", in: mark, size: 13, color: me.ink.withAlphaComponent(0.5)) }
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect: mark, xRadius: 3, yRadius: 3).addClip()
+                icon.draw(in: mark, from: .zero, operation: .sourceOver, fraction: pressed ? 0.4 : 1, respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            if place > 0, first + place != current, first + place != current + 1 {
+                add(CGRect(x: cell.minX - 0.5, y: cell.minY + 3, width: 1, height: cell.height - 6)) { _ in
+                    me.ink.withAlphaComponent(0.2).setFill()
+                    CGRect(x: cell.minX - 0.5, y: cell.minY + 3, width: 1, height: cell.height - 6).fill()
+                }
             }
             guard tab.current, state.row.count > 1 else { continue }
-            let cross = CGRect(x: rect.minX + 8, y: rect.midY - 8, width: 16, height: 16)
-            add(cross, .close(tab.id), slop: 6) { _ in me.symbol("xmark.circle.fill", in: cross, size: 14) }
+            add(mark, .close(tab.id), slop: 6) { _ in
+                me.ink.setFill()
+                NSBezierPath(ovalIn: mark.insetBy(dx: 1.2, dy: 1.2)).fill()
+                me.symbol("xmark", in: mark, size: 7, weight: .heavy, color: me.dark ? .black : .white)
+            }
         }
     }
 
@@ -367,7 +389,7 @@ struct ScreenChrome {
         addressField(CGRect(x: page.minX + 22, y: y, width: page.width - 45, height: 47.5), icon: "list.bullet")
     }
 
-    private mutating func addressField(_ rect: CGRect, icon: String, inset: CGFloat = 52) {
+    private mutating func addressField(_ rect: CGRect, icon: String?, inset: CGFloat = 52) {
         let me = self
         let editing = state.draft != nil
         let reload = CGRect(x: rect.maxX - 46, y: rect.minY, width: 46, height: rect.height)
@@ -386,7 +408,15 @@ struct ScreenChrome {
                         color: empty ? me.ink.withAlphaComponent(0.4) : nil,
                         highlight: me.state.draftSelected && !empty, caret: !me.state.draftSelected && !empty, tail: true)
             } else {
-                me.symbol(icon, in: CGRect(x: rect.minX + 4, y: rect.minY, width: 44, height: rect.height), size: 16)
+                if let icon {
+                    me.symbol(icon, in: CGRect(x: rect.minX + 4, y: rect.minY, width: 44, height: rect.height), size: 16)
+                } else {
+                    // Three lines, the last one shorter, on the open iPhone Duo.
+                    me.ink.setFill()
+                    for (offset, width) in [(-5.0, 16.5), (0, 16.5), (5, 11.5)] {
+                        NSBezierPath(roundedRect: CGRect(x: rect.minX + 15, y: rect.midY + offset - 0.9, width: width, height: 1.8), xRadius: 0.9, yRadius: 0.9).fill()
+                    }
+                }
                 let empty = me.state.url.isEmpty
                 let label = rect.insetBy(dx: inset, dy: 0).offsetBy(dx: me.state.slide, dy: 0)
                 NSGraphicsContext.saveGraphicsState()
@@ -420,32 +450,28 @@ struct ScreenChrome {
             }
             return
         }
-        // The corners are deep, so the row starts and ends well inside them.
-        let y: CGFloat = 20, height: CGFloat = 46
-        let arrows = CGRect(x: 36, y: y, width: 92, height: height)
-        if state.tabs == nil { add(arrows) { _ in me.glass(arrows, radius: height / 2) } }
-        for (offset, name, action, enabled) in state.tabs != nil ? [] : [(0.0, "chevron.left", Action.back, state.canGoBack),
-                                                 (46.0, "chevron.right", .forward, state.canGoForward)] {
-            let rect = CGRect(x: arrows.minX + offset, y: y, width: 46, height: height)
-            add(rect, enabled ? action : nil, slop: 0) { pressed in
-                me.symbol(name, in: rect, size: 18, color: me.ink.withAlphaComponent(!enabled ? 0.28 : pressed ? 0.4 : 1))
-            }
-        }
-        let tools = CGRect(x: bar.maxX - 36 - 92 - 92, y: y, width: 92, height: height)
-        let plus = CGRect(x: tools.minX, y: y, width: 46, height: height)
+        // Everything is centred on the camera, which the ring goes round.
+        let y: CGFloat = 26, height: CGFloat = 44, middle: CGFloat = 48
+        let tools = CGRect(x: bar.maxX - 232.5, y: y, width: 89, height: height)
+        let plus = CGRect(x: tools.minX, y: y, width: 44.5, height: height)
         add(tools) { _ in me.glass(tools, radius: height / 2) }
-        tabsButton(CGRect(x: tools.midX, y: y, width: 46, height: height))
+        tabsButton(CGRect(x: tools.midX, y: y, width: 44.5, height: height))
         add(plus, .newTab, slop: 0) { pressed in me.symbol("plus", in: plus, size: 19, color: pressed ? me.ink.withAlphaComponent(0.4) : nil) }
-        let clock = bar.maxX - 78
-        add(CGRect(x: clock - 42, y: y, width: 92, height: height)) { _ in
-            me.text(me.state.time, in: CGRect(x: clock - 40, y: y, width: 44, height: height), size: 16, weight: .semibold)
-            me.ring(CGPoint(x: clock + 26, y: y + 23), radius: 15)
+        add(CGRect(x: bar.maxX - 125, y: y, width: 100, height: height)) { _ in
+            me.text(me.state.time, in: CGRect(x: bar.maxX - 124, y: y, width: 50, height: height), size: 16, weight: .semibold)
+            me.ring(CGPoint(x: bar.maxX - 47.5, y: middle), radius: 19)
         }
         guard state.tabs == nil else { return }
-        let left = arrows.maxX + 14, right = tools.minX - 14
-        let width = min(520, right - left)
+        round(CGPoint(x: 38, y: middle), "chevron.left", .back, enabled: state.canGoBack, size: height)
+        if state.canGoForward { round(CGPoint(x: 94, y: middle), "chevron.right", .forward, size: height) }
+        // Only for show: there are no bookmarks here.
+        let book = CGPoint(x: state.canGoForward ? 150 : 94, y: middle)
+        round(book, "book", nil, size: height)
+
+        let left = book.x + 36, right = tools.minX - 14, width = min(360, right - left)
         let centre = min(max(bar.midX, left + width / 2), right - width / 2)
-        addressField(CGRect(x: centre - width / 2, y: y, width: width, height: height), icon: "list.bullet")
+        addressField(CGRect(x: centre - width / 2, y: y, width: width, height: height), icon: nil)
+        if bar.height > ScreenLayout.tallBar { tabRow(CGRect(x: 16, y: 80, width: bar.width - 32, height: 36)) }
     }
 
     /// Slides in with the finger and fills in once letting go will navigate.
@@ -493,7 +519,10 @@ struct ScreenChrome {
     /// Every open tab as a card, scrolling under Safari's controls.
     private mutating func overview() {
         guard let cards = state.tabs else { return }
-        let me = self, area = seen, all = CGRect(origin: .zero, size: layout.size)
+        let me = self, all = CGRect(origin: .zero, size: layout.size)
+        // The row of tabs gives way to their cards.
+        let area = layout.display == .inner && layout.topBar != nil
+            ? all.divided(atDistance: min(seen.minY, ScreenLayout.tallBar), from: .minYEdge).remainder : seen
         add(all, slop: 0) { _ in me.backdrop.setFill(); all.fill() }
 
         let margin: CGFloat = area.width > 600 ? 40 : 18, gap: CGFloat = area.width > 600 ? 20 : 14

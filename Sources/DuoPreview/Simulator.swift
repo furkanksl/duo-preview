@@ -375,7 +375,7 @@ final class Simulator: NSObject {
     }
 
     /// Safari moves to whichever display is in use, and re-lays out when the phone is turned.
-    private func applyLayout() {
+    func applyLayout() {
         // Different thresholds each way, so resting near the edge can't flip back and forth.
         let next: Display = !model.folds ? .main : fold.value > (display == .cover ? 42 : 34) ? .inner : .cover
         if next != display {
@@ -396,7 +396,7 @@ final class Simulator: NSObject {
         if case .some(.some(let viewport)) = current.viewportMeta {
             edgeToEdge = viewport.range(of: #"viewport-fit\s*=\s*cover"#, options: [.regularExpression, .caseInsensitive]) != nil
         }
-        let next2 = ScreenLayout(display: display, landscape: landscape, split: split, minimised: collapsed || typing, edgeToEdge: edgeToEdge)
+        let next2 = ScreenLayout(display: display, landscape: landscape, split: split, minimised: collapsed || typing, edgeToEdge: edgeToEdge, manyTabs: tabs.count > 1)
         guard next2 != phone.layout else { return }
         phone.layout = next2
         layout = next2
@@ -905,7 +905,7 @@ final class Simulator: NSObject {
         state.background = current.blank ? NSColor(white: 0.95, alpha: 1) : site.underPageBackgroundColor ?? .white
         state.blank = current.blank
         if state.tabs != nil { state.tabs = cards() }
-        state.row = model == .iPhone13 ? tabs.map { .init(id: $0.id, title: $0.title, current: $0 === current) } : []
+        state.row = tabs.map { .init(id: $0.id, title: $0.title, icon: $0.icon, current: $0 === current) }
         let index = tabs.firstIndex { $0 === current } ?? 0
         func label(_ tab: Tab) -> String { tab.blank ? tab.title : ScreenChrome.shortAddress(tab.address) }
         state.before = index > 0 ? label(tabs[index - 1]) : nil
@@ -1116,6 +1116,7 @@ extension Simulator: WKNavigationDelegate, WKUIDelegate {
         publish()
         stir()
         arrived(tab)
+        loadIcon(tab)
     }
 
     func webView(_ webView: WKWebView, didFail failed: WKNavigation!, withError error: any Error) { fail(webView, failed, error) }

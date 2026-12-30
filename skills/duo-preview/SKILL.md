@@ -31,7 +31,7 @@ duo pose closed                # iPhone Duo only: closed, book, open, split
 duo fold 120                   # iPhone Duo only: hinge angle, 0-180
 ```
 
-Folding or opening the Duo can change its orientation, so rotate after `pose`, and check `orientation` and `viewport` in the JSON these print.
+Folding or opening the Duo can change its orientation, so rotate after `pose`, and check `orientation` and `viewport` in the JSON these print. On an open Duo, a second tab adds Safari's row of tabs and makes the page 42 points shorter.
 
 To cover the layouts that matter: iPhone 13 portrait and landscape, then the Duo closed, open and split.
 

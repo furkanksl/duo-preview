@@ -12,6 +12,8 @@ final class Tab {
     var blank: Bool
     var used = ContinuousClock.now
     var picture: CGImage?
+    var icon: NSImage?
+    var iconURL: URL?
 
     var requested: URL?
     var navigation: WKNavigation?

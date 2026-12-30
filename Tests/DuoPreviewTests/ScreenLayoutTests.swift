@@ -19,6 +19,18 @@ func matchesApplesPublishedViewports(_ row: (Display, Bool, Bool, Double, Double
     #expect(Double(expanded.page.height - expanded.leastObscured) == large)
 }
 
+/// Measured in Safari on Apple's iPhone Duo simulator with seven tabs: the row takes 42 points, and Apple's table has none.
+@Test(arguments: [true, false])
+func severalTabsAddARowToTheOpenDuo(_ landscape: Bool) {
+    let one = ScreenLayout(display: .inner, landscape: landscape, minimised: false)
+    let many = ScreenLayout(display: .inner, landscape: landscape, minimised: false, manyTabs: true)
+    #expect(many.page.minY == 126 && many.viewport.height == one.viewport.height - 42)
+    let small = ScreenLayout(display: .inner, landscape: landscape, minimised: true, manyTabs: true)
+    #expect(small.viewport.height == many.page.height, "scrolling down hides the row too")
+    #expect(ScreenLayout(display: .cover, landscape: landscape, minimised: false, manyTabs: true)
+        == ScreenLayout(display: .cover, landscape: landscape, minimised: false))
+}
+
 @MainActor
 @Test(arguments: [
     ("localhost:3000", "http://localhost:3000"), (":5173/a", "http://localhost:5173/a"), ("127.0.0.1:8080", "http://127.0.0.1:8080"),
