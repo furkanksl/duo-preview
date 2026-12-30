@@ -16,6 +16,62 @@ enum SiteBridge {
       define(Navigator.prototype, 'maxTouchPoints', () => 5);
       define(Navigator.prototype, 'platform', () => 'iPhone');
 
+      // WebKit on a Mac always says it has a mouse. Put a phone's answers into the page's media queries:
+      // a finger is coarse and can't hover.
+      const yes = '(min-width: 0px)', no = '(min-width: 9999999px)';
+      const adapt = query => query.replace(/\\(\\s*(?:any-)?(pointer|hover)\\s*(?::\\s*([a-z-]+)\\s*)?\\)/gi, (_, feature, value) =>
+        (feature.toLowerCase() === 'pointer' ? !value || value.toLowerCase() === 'coarse' : value?.toLowerCase() === 'none') ? yes : no);
+      const ask = window.matchMedia;
+      window.matchMedia = function matchMedia(query) {
+        const next = adapt(String(query)), list = ask.call(window, next);
+        if (next !== String(query)) define(list, 'media', () => String(query));
+        return list;
+      };
+      const adaptMedia = media => { const next = adapt(media.mediaText); if (next !== media.mediaText) media.mediaText = next; };
+      const adaptRules = rules => {
+        for (const rule of rules) {
+          if (rule.media) adaptMedia(rule.media);
+          if (rule.styleSheet) adaptSheet(rule.styleSheet);
+          if (rule.cssRules) adaptRules(rule.cssRules);
+        }
+      };
+      const adaptSheet = sheet => {
+        if (!sheet) return;
+        adaptMedia(sheet.media);
+        // A stylesheet from another site can't be read.
+        try { adaptRules(sheet.cssRules); } catch {}
+      };
+      const watch = root => {
+        root.addEventListener('load', event => event.target.sheet && adaptSheet(event.target.sheet), true);
+        new MutationObserver(changes => {
+          const styles = new Set();
+          for (const {target, addedNodes} of changes) {
+            const owner = target.nodeType === Node.TEXT_NODE ? target.parentNode : target;
+            if (owner instanceof HTMLStyleElement) styles.add(owner);
+            for (const node of addedNodes) {
+              if (node instanceof HTMLStyleElement) styles.add(node);
+              else if (node.firstElementChild) for (const style of node.querySelectorAll('style')) styles.add(style);
+            }
+          }
+          for (const style of styles) adaptSheet(style.sheet);
+        }).observe(root, {childList: true, subtree: true, characterData: true});
+      };
+      watch(document);
+      const attach = Element.prototype.attachShadow;
+      Element.prototype.attachShadow = function attachShadow(options) {
+        const root = attach.call(this, options);
+        watch(root);
+        return root;
+      };
+      // Styles a script writes never pass through the document.
+      const adaptText = text => String(text).replace(/@(?:media|import)[^{;]+/gi, adapt);
+      for (const [type, names] of [[CSSStyleSheet, ['insertRule', 'replace', 'replaceSync']], [CSSGroupingRule, ['insertRule']]]) {
+        for (const name of names) {
+          const write = type.prototype[name];
+          type.prototype[name] = function (text, ...rest) { return write.call(this, adaptText(text), ...rest); };
+        }
+      }
+
       const host = {width: 0, height: 0, landscape: false, keyboard: null, pan: 0};
       for (const [name, key] of [['width', 'width'], ['height', 'height'], ['availWidth', 'width'], ['availHeight', 'height']]) {
         const real = Object.getOwnPropertyDescriptor(Screen.prototype, name)?.get;

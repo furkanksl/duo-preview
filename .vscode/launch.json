@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:duo-tester}",
+            "name": "Debug DuoPreview",
+            "target": "DuoPreview",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug DuoPreview"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:duo-tester}",
+            "name": "Release DuoPreview",
+            "target": "DuoPreview",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release DuoPreview"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:duo-tester}",
+            "name": "Debug duo",
+            "target": "duo",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug duo"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:duo-tester}",
+            "name": "Release duo",
+            "target": "duo",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release duo"
+        }
+    ]
+}

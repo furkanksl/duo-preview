@@ -116,6 +116,39 @@ struct PhoneTests {
         #expect(try await drag(220) == 0)
     }
 
+    /// Sites enlarge fields and drop hover effects for fingers, and the Mac's engine only knows about mice.
+    @Test func mediaQueriesAnswerForAFinger() async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        let found = try await simulator.site.callAsyncJavaScript("""
+            const css = name => `@layer x { @media (width > 1px) { @media (pointer: coarse) { ${name} { color: rgb(1, 1, 1) } } } }
+                @media (hover: hover), (any-pointer: fine) { ${name} { color: rgb(2, 2, 2) } }
+                @media not all and (hover) { ${name} { outline-style: dashed } }`;
+            const add = (root, name) => { const item = document.createElement(name); root.append(item); return item; };
+            const items = ['x-style', 'x-link', 'x-rule', 'x-adopted', 'x-text'].map(name => add(document.body, name));
+            const style = document.createElement('style'); style.textContent = css('x-style'); document.head.append(style);
+            const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = URL.createObjectURL(new Blob([css('x-link')], {type: 'text/css'}));
+            const loaded = new Promise(done => link.onload = done); document.head.append(link);
+            const empty = document.createElement('style'); document.head.append(empty);
+            for (const rule of css('x-rule').split(/\\n\\s*/)) empty.sheet.insertRule(rule, empty.sheet.cssRules.length);
+            const sheet = new CSSStyleSheet(); sheet.replaceSync(css('x-adopted')); document.adoptedStyleSheets = [sheet];
+            const late = document.createElement('style'); late.append(''); document.head.append(late);
+            const host = add(document.body, 'div'), root = host.attachShadow({mode: 'closed'});
+            const inner = add(root, 'x-shadow'), hidden = document.createElement('style'); hidden.textContent = css('x-shadow'); root.append(hidden);
+            await loaded;
+            late.firstChild.data = css('x-text');
+            await new Promise(done => setTimeout(done, 50));
+            const wrong = [...items, inner].filter(item => getComputedStyle(item).color !== 'rgb(1, 1, 1)' || getComputedStyle(item).outlineStyle !== 'dashed')
+                .map(item => item.localName + ' ' + getComputedStyle(item).color + ' ' + getComputedStyle(item).outlineStyle);
+            const is = query => matchMedia(query).matches;
+            if (!is('(pointer: coarse)') || !is('(any-pointer:coarse) and (hover: none)') || !is('(pointer)')) wrong.push('coarse');
+            if (is('(pointer: fine)') || is('(hover: hover)') || is('(any-hover)') || is('(max-width: 1px)')) wrong.push('fine');
+            if (matchMedia('(pointer: coarse)').media !== '(pointer: coarse)') wrong.push('media');
+            return wrong.join(', ');
+            """, contentWorld: .page) as? String
+        #expect(found == "")
+    }
+
     @Test func pageStateSurvivesFolding() async throws {
         let simulator = try await ready()
         defer { simulator.window.close() }

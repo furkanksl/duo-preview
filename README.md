@@ -117,7 +117,7 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 ## Differences from a real phone
 
 - The engine is your Mac's WebKit, not iOS's.
-- `(pointer: coarse)` and `(hover: none)` media queries report a Mac. Touch events are simulated, one finger at a time, and are not trusted events.
+- `pointer` and `hover` media queries answer as a phone's do, because the app rewrites them in the page's styles and in `matchMedia`. Stylesheets from another site can't be read, and still see a Mac. Touch events are simulated, one finger at a time, and are not trusted events.
 - The Device Posture and Viewport Segments APIs are absent. On the phone they are off by default.
 - The four most recent tabs keep running. Older ones sleep to save memory and reload when you return, losing unsaved form text.
 - Pages stop dead at the top and bottom instead of bouncing.
