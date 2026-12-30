@@ -306,8 +306,9 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     }
 
     private func forward(_ event: CGEvent, at point: CGPoint) {
-        // An NSEvent made this way has no window and reports screen coordinates, but WebKit reads them as
-        // window coordinates, so give it the position it is going to assume.
+        // A trackpad's event names its window, but a copy forgets where in it. Without a window it reports
+        // screen coordinates, which WebKit reads as window coordinates, so give it the position it will assume.
+        for field in [51, 91, 92] { event.setIntegerValueField(CGEventField(rawValue: UInt32(field))!, value: 0) }
         let target = windowPoint(point)
         event.location = CGPoint(x: target.x, y: (NSScreen.screens.first?.frame.height ?? 0) - target.y)
         if let scroll = NSEvent(cgEvent: event) { site.scrollWheel(with: scroll) }

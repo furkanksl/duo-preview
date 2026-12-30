@@ -156,6 +156,51 @@ struct PhoneTests {
         #expect(moved[1] > 50, "\(moved)")
     }
 
+    /// Two fingers on the trackpad, sent through the window as macOS does, so an area inside the page has to be found by position.
+    @Test(arguments: [0.0, 180, 110])
+    func trackpadScrollsWhatIsUnderIt(_ angle: Double) async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        simulator.setAngle(angle, live: false)
+        try await simulator.waitForPose()
+        let phone = simulator.phone, site = simulator.site, window = simulator.window, stage = simulator.stage
+        _ = try await site.evaluateJavaScript("""
+            document.body.innerHTML = '<div id=area style="position:fixed;inset:0;overflow-y:auto"><div style="height:4000px"></div></div>';
+            window.at = null; addEventListener('wheel', event => at = [event.clientX, event.clientY], {passive: true}); 1
+            """)
+        try await Task.sleep(for: .milliseconds(400))
+        // Somewhere on the page, in the window and on the phone.
+        let bounds = stage.bounds, page = phone.layout.page.insetBy(dx: 60, dy: 60)
+        var found: (window: CGPoint, phone: CGPoint)?
+        for y in stride(from: bounds.midY + 100, to: bounds.midY - 200, by: -10) where found == nil {
+            let point = CGPoint(x: bounds.midX - 60, y: y)
+            if let glass = simulator.glassPoint(point), page.contains(glass) { found = (stage.convert(point, to: nil), glass) }
+        }
+        let target = try #require(found)
+        typealias Place = @convention(c) (CGEvent, CGPoint) -> Void
+        let place = unsafeBitCast(try #require(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation")), to: Place.self)
+        func send(_ dy: Int32, phase: Int64) throws {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: 0, wheel3: 0))
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            for field in [51, 91, 92] { event.setIntegerValueField(CGEventField(rawValue: UInt32(field))!, value: Int64(window.windowNumber)) }
+            place(event, CGPoint(x: target.window.x, y: window.frame.height - target.window.y))
+            let sent = try #require(NSEvent(cgEvent: event))
+            #expect(sent.window === window && abs(sent.locationInWindow.y - target.window.y) < 1)
+            window.sendEvent(sent)
+        }
+        try send(-2, phase: 1)
+        for _ in 0..<12 {
+            try await Task.sleep(for: .milliseconds(8))
+            try send(-20, phase: 2)
+        }
+        try send(0, phase: 4)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(try await site.evaluateJavaScript("document.getElementById('area').scrollTop") as? Double ?? 0 > 150)
+        let at = try #require(try await site.evaluateJavaScript("at") as? [Double], "the page heard no wheel")
+        #expect(abs(at[0] - (target.phone.x - phone.layout.page.minX)) < 3 && abs(at[1] - (target.phone.y - phone.layout.page.minY)) < 3, "\(at) for \(target.phone)")
+    }
+
     /// Sites enlarge fields and drop hover effects for fingers, and the Mac's engine only knows about mice.
     @Test func mediaQueriesAnswerForAFinger() async throws {
         let simulator = try await ready()
