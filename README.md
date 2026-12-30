@@ -126,7 +126,7 @@ Run `./dist/duo help` for everything. Failures print a reason and exit with a no
 - The iPhone 13's landscape sizes were measured with several tabs open. With one tab, Safari may leave the page a little taller.
 - The second window in Split is a placeholder.
 - The keyboard is a drawing of iOS's, in English. Its layouts, sizes and motion were measured on Apple's simulators. The microphone is only for show, suggestions come from the Mac's dictionary, and nothing is corrected for you.
-- How much of the page stays visible above the keyboard is worked out from Safari's toolbar, not measured.
+- How much of the page stays visible above the keyboard (`visualViewport.height`) was measured on Apple's simulators for the Duo closed upright and open sideways. The other positions follow the same rule.
 - Safari's bar on the open Duo was measured in landscape. Its portrait and scrolled-down versions may differ in detail, and the bookmarks button is only for show.
 
 ## Test

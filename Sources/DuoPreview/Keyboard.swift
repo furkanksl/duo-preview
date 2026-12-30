@@ -134,7 +134,21 @@ extension ScreenChrome {
         return !board.address ? grid.bar(board).minY : layout.topBar == nil ? grid.bar(board).minY - 8 : grid.bar(board).minY + grid.under
     }
 
-    /// Where the page stops being visible while the keyboard is up.
+    /// The site's name, floating above the bar where Safari's own controls are out of sight.
+    private var pill: CGRect? {
+        guard let board, !board.address, layout.topBar == nil, layout.display != .main || layout.status != nil else { return nil }
+        let bar = grid.bar(board), height: CGFloat = layout.display == .main ? 33 : 35
+        let width = min(bar.width, max(80, CGFloat(Self.shortAddress(state.url).count) * 6.4 + 34))
+        return CGRect(x: layout.page.midX - width / 2, y: bar.minY - 9.5 - height, width: width, height: height)
+    }
+
+    /// Where Safari tells the page it stops being visible, which is a little above everything that floats over it.
+    var visibleBottom: CGFloat? {
+        guard let top = keyboardTop, let board, !board.address else { return keyboardTop }
+        return min(top, pill.map { $0.minY - 1 } ?? grid.bar(board).minY - 10)
+    }
+
+    /// Where the keyboard starts, with the bar on top of it.
     var keyboardTop: CGFloat? {
         // A strong password is offered in place of the keyboard, so the field has to clear the card.
         if case .strong? = state.sheet { return min(cardTop!, barTop ?? .infinity) }
@@ -208,16 +222,14 @@ extension ScreenChrome {
         let done = CGRect(x: bar.maxX - 52, y: bar.minY, width: 52, height: bar.height)
         ride(done, .dismiss) { pressed in me.symbol("checkmark", in: done, size: 23, color: me.ink.withAlphaComponent(pressed ? 0.4 : 1)) }
 
-        guard layout.topBar == nil, state.keyboard != nil, state.rise > 0.97 else { return }
+        guard let pill, state.keyboard != nil, state.rise > 0.97 else { return }
         let label = Self.shortAddress(state.url), alpha = (state.rise - 0.97) / 0.03
-        let width = min(bar.width, max(80, CGFloat(label.count) * 6.4 + 34))
-        let pill = CGRect(x: layout.page.midX - width / 2, y: bar.minY - 43, width: width, height: 32)
         add(pill) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return }
             context.saveGState()
             context.setAlpha(alpha)
             context.beginTransparencyLayer(auxiliaryInfo: nil)
-            me.glass(pill, radius: 16)
+            me.glass(pill, radius: pill.height / 2)
             me.text(label, in: pill.insetBy(dx: 12, dy: 0), size: 12, weight: .medium)
             context.endTransparencyLayer()
             context.restoreGState()

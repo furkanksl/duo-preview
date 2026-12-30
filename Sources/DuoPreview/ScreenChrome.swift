@@ -215,7 +215,7 @@ struct ScreenChrome {
 
     private func status(centre x: CGFloat, y: CGFloat) {
         text(state.time, in: CGRect(x: x - 40, y: y - 12, width: 80, height: 24), size: 17, weight: .semibold)
-        ring(CGPoint(x: x, y: y + 36), radius: 19.5)
+        ring(CGPoint(x: x, y: y + 37.5), radius: 19)
     }
 
     /// Battery arc, signal dots and Wi-Fi in one glyph, as iPhone Duo draws them.
@@ -249,9 +249,9 @@ struct ScreenChrome {
 
     private mutating func side(_ strip: CGRect, camera: Bool) {
         let me = self
-        let x = strip.minX + 37
+        let x = strip.minX + 36
         let short = strip.height < 500
-        let top: CGFloat = short ? 34 : (camera ? 103 : 40)
+        let top: CGFloat = short ? 34 : (camera ? 92.5 : 40)
         add(CGRect(x: strip.minX, y: top - 12, width: 84, height: 70)) { _ in me.status(centre: x, y: top) }
         if camera {
             let lens = short ? CGPoint(x: strip.maxX - 48, y: 418) : CGPoint(x: strip.minX + 36, y: 48)
@@ -265,17 +265,19 @@ struct ScreenChrome {
             }
         }
         guard !covered || strip.height > 500 else { return }
-        let first: CGFloat = top + (short ? 98 : 115)
+        let first: CGFloat = top + (short ? 98 : camera ? 105 : 115), step: CGFloat = short ? 56 : 60
         if state.tabs == nil {
             round(CGPoint(x: x, y: first), "chevron.left", .back, enabled: state.canGoBack)
             if state.canGoForward {
-                round(CGPoint(x: x, y: first + (short ? 56 : 60)), "chevron.right", .forward)
+                round(CGPoint(x: x, y: first + step), "chevron.right", .forward)
             }
+            // Only for show: there are no bookmarks here.
+            if !short { round(CGPoint(x: x, y: first + step * (state.canGoForward ? 2 : 1)), "book", nil) }
         }
         guard !covered else { return }
         // New tab and tabs share one capsule at the foot of the strip.
         let foot = short ? CGRect(x: x - 24.5, y: 252, width: 49, height: 100)
-            : CGRect(x: x - 24.5, y: strip.height - 134, width: 49, height: 101)
+            : CGRect(x: x - 24.5, y: strip.height - 136.5, width: 49, height: 103)
         let plus = CGRect(x: foot.minX, y: foot.minY, width: 49, height: 50)
         add(foot) { _ in me.glass(foot, radius: 24.5) }
         tabsButton(CGRect(x: foot.minX, y: foot.maxY - 50, width: 49, height: 50))
@@ -309,7 +311,7 @@ struct ScreenChrome {
         round(CGPoint(x: 58, y: 786), "chevron.left", .back, enabled: state.canGoBack)
         if state.canGoForward { round(CGPoint(x: 113, y: 786), "chevron.right", .forward) }
         let left: CGFloat = state.canGoForward ? 145 : 89.7
-        addressField(CGRect(x: left, y: 761.7, width: 300.3 - left, height: 48.5), icon: "list.bullet", inset: 38)
+        addressField(CGRect(x: left, y: 761.7, width: 300.3 - left, height: 48.5), inset: 38)
         round(CGPoint(x: 332, y: 786), "square.on.square", .tabs)
     }
 
@@ -323,7 +325,7 @@ struct ScreenChrome {
         guard state.tabs == nil else { return }
         round(CGPoint(x: 81, y: 32), "chevron.left", .back, enabled: state.canGoBack)
         if state.canGoForward { round(CGPoint(x: 137, y: 32), "chevron.right", .forward) }
-        addressField(CGRect(x: 262.5, y: 10, width: 318.5, height: 44), icon: "list.bullet")
+        addressField(CGRect(x: 262.5, y: 10, width: 318.5, height: 44))
 
         let track = CGRect(x: 57, y: 64.5, width: 730, height: 35)
         tabRow(track)
@@ -384,12 +386,12 @@ struct ScreenChrome {
             return
         }
         // While an address is typed the field rides on the keyboard.
-        let rest = page.maxY - 79.5
+        let rest = page.maxY - 82.5
         let y = board?.address == true ? rest + (grid.bar(board!).minY - rest) * state.rise : rest
-        addressField(CGRect(x: page.minX + 22, y: y, width: page.width - 45, height: 47.5), icon: "list.bullet")
+        addressField(CGRect(x: page.minX + 23.5, y: y, width: page.width - 47, height: 49))
     }
 
-    private mutating func addressField(_ rect: CGRect, icon: String?, inset: CGFloat = 52) {
+    private mutating func addressField(_ rect: CGRect, inset: CGFloat = 52) {
         let me = self
         let editing = state.draft != nil
         let reload = CGRect(x: rect.maxX - 46, y: rect.minY, width: 46, height: rect.height)
@@ -408,14 +410,10 @@ struct ScreenChrome {
                         color: empty ? me.ink.withAlphaComponent(0.4) : nil,
                         highlight: me.state.draftSelected && !empty, caret: !me.state.draftSelected && !empty, tail: true)
             } else {
-                if let icon {
-                    me.symbol(icon, in: CGRect(x: rect.minX + 4, y: rect.minY, width: 44, height: rect.height), size: 16)
-                } else {
-                    // Three lines, the last one shorter, on the open iPhone Duo.
-                    me.ink.setFill()
-                    for (offset, width) in [(-5.0, 16.5), (0, 16.5), (5, 11.5)] {
-                        NSBezierPath(roundedRect: CGRect(x: rect.minX + 15, y: rect.midY + offset - 0.9, width: width, height: 1.8), xRadius: 0.9, yRadius: 0.9).fill()
-                    }
+                // Three lines, the last one shorter.
+                me.ink.setFill()
+                for (offset, width) in [(-5.0, 16.5), (0, 16.5), (5, 11.5)] {
+                    NSBezierPath(roundedRect: CGRect(x: rect.minX + 16, y: rect.midY + offset - 0.9, width: width, height: 1.8), xRadius: 0.9, yRadius: 0.9).fill()
                 }
                 let empty = me.state.url.isEmpty
                 let label = rect.insetBy(dx: inset, dy: 0).offsetBy(dx: me.state.slide, dy: 0)
@@ -462,15 +460,25 @@ struct ScreenChrome {
             me.ring(CGPoint(x: bar.maxX - 47.5, y: middle), radius: 19)
         }
         guard state.tabs == nil else { return }
-        round(CGPoint(x: 38, y: middle), "chevron.left", .back, enabled: state.canGoBack, size: height)
-        if state.canGoForward { round(CGPoint(x: 94, y: middle), "chevron.right", .forward, size: height) }
+        if state.canGoForward {
+            let pair = CGRect(x: 15.5, y: y, width: 89, height: height)
+            add(pair) { _ in me.glass(pair, radius: height / 2) }
+            for (x, name, action, enabled) in [(pair.minX, "chevron.left", Action.back, state.canGoBack), (pair.midX, "chevron.right", .forward, true)] {
+                let rect = CGRect(x: x, y: y, width: pair.width / 2, height: height)
+                add(rect, enabled ? action : nil, slop: 0) { pressed in
+                    me.symbol(name, in: rect, size: 19, color: enabled && !pressed ? nil : me.ink.withAlphaComponent(enabled ? 0.4 : 0.28))
+                }
+            }
+        } else {
+            round(CGPoint(x: 38, y: middle), "chevron.left", .back, enabled: state.canGoBack, size: height)
+        }
         // Only for show: there are no bookmarks here.
-        let book = CGPoint(x: state.canGoForward ? 150 : 94, y: middle)
+        let book = CGPoint(x: state.canGoForward ? 138 : 94, y: middle)
         round(book, "book", nil, size: height)
 
         let left = book.x + 36, right = tools.minX - 14, width = min(360, right - left)
         let centre = min(max(bar.midX, left + width / 2), right - width / 2)
-        addressField(CGRect(x: centre - width / 2, y: y, width: width, height: height), icon: nil)
+        addressField(CGRect(x: centre - width / 2, y: y, width: width, height: height))
         if bar.height > ScreenLayout.tallBar { tabRow(CGRect(x: 16, y: 80, width: bar.width - 32, height: 36)) }
     }
 

@@ -298,7 +298,7 @@ extension Simulator {
     /// CSS pixels of the page above the keyboard, in the page's own scale.
     private var visibleHeight: Double {
         let page = phone.layout.page
-        let bottom = phone.chrome.keyboardTop.map { $0 - page.minY + phone.pan } ?? phone.layout.viewport.height
+        let bottom = phone.chrome.visibleBottom.map { $0 - page.minY + phone.pan } ?? phone.layout.viewport.height
         return min(bottom, phone.layout.viewport.height) / site.pageZoom
     }
 

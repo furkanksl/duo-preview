@@ -102,7 +102,7 @@ struct KeyboardTests {
         }
         func value(_ name: String) async throws -> String { try await site.evaluateJavaScript("document.getElementById('\(name)').value") as? String ?? "" }
         _ = try await site.evaluateJavaScript("""
-            document.body.innerHTML = `<input id=a><form><input id=user type=email><input id=pass type=password></form><div style="height:3000px"></div><input id=low>`; 1
+            document.body.innerHTML = `<input id=a><form><input id=user type=email><input id=pass type=password></form><div style="height:3000px"></div><input id=low><div style="height:600px"></div>`; 1
             """)
 
         #expect(await duo("tap", "#a").ok)
@@ -146,7 +146,32 @@ struct KeyboardTests {
         try await Task.sleep(for: .milliseconds(700))
         let bottom = try #require(try await site.evaluateJavaScript("document.getElementById('low').getBoundingClientRect().bottom") as? Double)
         let top = try #require(phone.chrome.keyboardTop)
+        let middle = try #require(try await site.evaluateJavaScript("(r => (r.top + r.bottom) / 2)(document.getElementById('low').getBoundingClientRect())") as? Double)
+        let visible = Double(try #require(phone.chrome.visibleBottom) - phone.layout.page.minY)
+        #expect(abs(middle - Double(phone.pan) - visible / 2) < 1.5, "\(middle - Double(phone.pan)) is not the middle of \(visible)")
+        #expect(try await site.evaluateJavaScript("visualViewport.height") as? Double == visible)
         #expect(phone.shownPan == phone.pan && bottom - phone.pan + phone.layout.page.minY <= top + 0.5, "\(bottom) under \(top)")
+
+        // A dialog that shrinks to fit keeps the field in it in sight.
+        phone.onAction(.dismiss)
+        _ = try await site.evaluateJavaScript("""
+            document.body.innerHTML = `<div id=box style="position:fixed;top:8px;left:8px;width:300px;overflow:auto"><div style="height:420px"></div><input id=inside><div style="height:60px"></div></div>`;
+            const fit = () => document.getElementById('box').style.maxHeight = visualViewport.height - 16 + 'px'; visualViewport.addEventListener('resize', fit); fit(); 1
+            """)
+        #expect(await duo("tap", "#inside").ok)
+        try await Task.sleep(for: .milliseconds(700))
+        let shown = try await site.evaluateJavaScript("(() => { const a = document.getElementById('inside').getBoundingClientRect(), b = document.getElementById('box').getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom })()") as? Bool
+        #expect(shown == true && phone.chromeState.keyboard != nil && phone.pan == 0)
+    }
+
+    /// Read off Safari on Apple's simulator, from a dialog that fills `visualViewport.height`.
+    @Test func thePageHearsHowMuchTheKeyboardLeaves() {
+        let words = Keyboard(strip: .words(["I", "The", "I’m"]))
+        let cover = chrome(ScreenLayout(display: .cover, landscape: false, minimised: false), words)
+        #expect(abs(cover.visibleBottom! - 270) <= 1)
+        let open = chrome(ScreenLayout(display: .inner, landscape: true, minimised: false, manyTabs: true), words)
+        #expect(abs(open.visibleBottom! - 336.7) <= 1)
+        #expect(!open.covers(CGPoint(x: 400, y: open.visibleBottom! + 2)), "the gap under it still belongs to the page")
     }
 
     /// Writes pictures of states that are hard to reach by hand: DUO_PICTURES=<folder> swift test

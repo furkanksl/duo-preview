@@ -474,17 +474,29 @@ enum SiteBridge {
           return {title: document.title, scroll: {x: scrollX, y: scrollY, width: root.scrollWidth, height: root.scrollHeight},
             overflowsHorizontally: root.scrollWidth > innerWidth, elements};
         },
-        // Distance the page must rise for the focused field to clear the keyboard.
+        // Puts a field the keyboard would hide in the middle of what is left, as Safari does.
+        // Returns how far the page must rise beyond where it can scroll.
         reveal(visible, rate, seconds) {
           const element = active();
           if (!editable(element)) return 0;
           let box = element.getBoundingClientRect();
-          const wanted = Math.min(box.bottom + 14, box.top + visible - 14);
-          if (wanted <= visible && box.top >= 0) return 0;
-          const start = scrollY;
-          scrollBy({top: box.top < 0 ? box.top - 14 : wanted - visible, behavior: 'instant'});
+          // First inside whatever scrolls around it, such as a dialog that just shrank.
+          for (let node = element.parentElement ?? element.getRootNode().host; node && node !== document.body && node !== document.documentElement;
+               node = node.parentElement ?? node.getRootNode().host) {
+            if (node.scrollHeight <= node.clientHeight || !/auto|scroll/.test(getComputedStyle(node).overflowY)) continue;
+            const around = node.getBoundingClientRect(), top = around.top + node.clientTop, bottom = top + node.clientHeight;
+            if (box.top >= top && box.bottom <= bottom) continue;
+            node.scrollBy({top: (box.top + box.bottom - top - bottom) / 2, behavior: 'instant'});
+            box = element.getBoundingClientRect();
+          }
+          if (box.top >= 0 && box.bottom <= visible) return 0;
+          const start = scrollY, from = box.top;
+          const wanted = box.height > visible - 28 ? from - 14 : (box.top + box.bottom - visible) / 2;
+          scrollBy({top: wanted, behavior: 'instant'});
           box = element.getBoundingClientRect();
-          const short = Math.max(0, Math.min(box.bottom + 14, box.top + visible - 14) - visible), end = scrollY;
+          // Something fixed stays put, so leave the page behind it alone.
+          if (Math.abs(from - box.top) < 1) scrollTo({top: start, behavior: 'instant'});
+          const short = Math.max(0, wanted - (from - box.top)), end = scrollY;
           // The page glides there with the keyboard.
           if (end !== start && !matchMedia('(prefers-reduced-motion: reduce)').matches && document.visibilityState === 'visible') {
             const began = performance.now(), run = glide = {};

@@ -549,7 +549,7 @@ final class Simulator: NSObject {
         // Safari on a phone reports its screen upright however it is held.
         let size = display == .main && outer.width > outer.height ? CGSize(width: outer.height, height: outer.width) : outer
         var next: [String: Any] = ["width": size.width, "height": size.height, "outerWidth": outer.width, "outerHeight": outer.height, "pan": phone.pan, "keyboard": NSNull()]
-        if let top = phone.chrome.keyboardTop, phone.chromeState.draft == nil { next["keyboard"] = top - phone.layout.page.minY }
+        if let bottom = phone.chrome.visibleBottom, phone.chromeState.draft == nil { next["keyboard"] = bottom - phone.layout.page.minY }
         let view = (tab ?? current).view, safe = phone.layout.safeArea
         view?.callAsyncJavaScript("window.__duo?.configure(next)", arguments: ["next": next], in: nil, in: .page)
         view?.callAsyncJavaScript("duoSite.setSafeArea(insets)", arguments: ["insets": ["top": safe.top, "right": safe.right, "bottom": safe.bottom, "left": safe.left]],
@@ -689,11 +689,13 @@ final class Simulator: NSObject {
     }
 
     private func revealFocus() async {
-        guard let top = phone.chrome.keyboardTop, phone.chromeState.draft == nil else { return }
+        guard let bottom = phone.chrome.visibleBottom, phone.chromeState.draft == nil else { return }
+        // A page that makes room for the keyboard itself goes first.
+        configurePage()
         let need = try? await site.callAsyncJavaScript("return duoSite.reveal(visible, rate, seconds)",
-                                                       arguments: ["visible": top - phone.layout.page.minY, "rate": Keyboard.rate, "seconds": Keyboard.duration],
+                                                       arguments: ["visible": bottom - phone.layout.page.minY, "rate": Keyboard.rate, "seconds": Keyboard.duration],
                                                        in: current.focusFrame, contentWorld: SiteBridge.world) as? Double
-        movePage(to: min(phone.layout.size.height - top, need ?? 0))
+        movePage(to: min(phone.layout.size.height - bottom, need ?? 0))
         configurePage()
         stir()
     }
@@ -999,7 +1001,7 @@ final class Simulator: NSObject {
         ]
         if let dialog = dialogs.first { result["dialog"] = ["type": dialog.kind, "message": dialog.message] }
         if let preset { (result["angle"], result["pose"]) = (Double(angle), preset.rawValue) }
-        if let top = phone.chrome.keyboardTop { result["visibleHeight"] = top - phone.layout.page.minY }
+        if let bottom = phone.chrome.visibleBottom { result["visibleHeight"] = bottom - phone.layout.page.minY }
         if let kind = current.focus["inputType"] as? String, !kind.isEmpty { result["inputType"] = kind }
         if let board = phone.chromeState.keyboard { (result["keyboardType"], result["returnKey"]) = ("\(board.kind)", "\(board.returnKey)") }
         if case .some(.none) = current.viewportMeta { result["warning"] = "No viewport meta tag: Safari lays this page out 980px wide." }
