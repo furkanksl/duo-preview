@@ -1,6 +1,7 @@
 import AppKit
 import DuoIPC
 import SwiftUI
+import WebKit
 
 @main
 @MainActor
@@ -21,11 +22,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var listener: Listener?
     private var settings: NSWindow?
     private let passwords = Passwords(file: Passwords.standardFile)
+    private let store = WKWebsiteDataStore.default()
+    private lazy var cookies = SessionCookies(store: store, file: SessionCookies.standardFile)
+    private var ready = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let simulator = try Simulator(assets: Assets.locate(),
-                                          model: UserDefaults.standard.string(forKey: "device").flatMap(Model.init) ?? .duo, passwords: passwords)
+                                          model: UserDefaults.standard.string(forKey: "device").flatMap(Model.init) ?? .duo,
+                                          passwords: passwords, store: store)
             self.simulator = simulator
             toolbar = BrowserToolbar(simulator)
             overlay(OverlayView(rootView: ControlBar(simulator: simulator)), bottom: 24)
@@ -43,16 +48,29 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 simulator.window.makeKeyAndOrderFront(nil)
                 NSApplication.shared.activate()
             }
-            listener = try Listener { [weak simulator] request, complete in
-                Task { @MainActor in
-                    guard let simulator else { return complete(Reply(ok: false, message: "The app is closing.")) }
-                    complete(await simulator.handle(request))
-                }
+            // Before anything can ask for a page, so the first one is already signed in.
+            Task {
+                await cookies.restore()
+                ready = true
+                attempt { try listen(simulator) }
             }
-        } catch {
-            let alert = NSAlert(error: (error as NSError).code == Int(EADDRINUSE) ? PreviewError("Duo Preview is already running.") : error)
-            alert.runModal()
-            NSApplication.shared.terminate(nil)
+        } catch { fail(error) }
+    }
+
+    private func attempt(_ work: () throws -> Void) { do { try work() } catch { fail(error) } }
+
+    private func fail(_ error: any Error) {
+        let alert = NSAlert(error: (error as NSError).code == Int(EADDRINUSE) ? PreviewError("Duo Preview is already running.") : error)
+        alert.runModal()
+        NSApplication.shared.terminate(nil)
+    }
+
+    private func listen(_ simulator: Simulator) throws {
+        listener = try Listener { [weak simulator] request, complete in
+            Task { @MainActor in
+                guard let simulator else { return complete(Reply(ok: false, message: "The app is closing.")) }
+                complete(await simulator.handle(request))
+            }
         }
     }
 
@@ -68,11 +86,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         ])
     }
 
-    /// Quitting mid-recording saves it first.
+    /// Quitting saves the last cookies, and a recording if there is one.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let simulator, simulator.recorder != nil else { return .terminateNow }
+        // A second copy that is giving way to the first has nothing to save.
+        guard ready, listener != nil, let simulator else { return .terminateNow }
         Task {
-            _ = try? await simulator.stopRecording()
+            if simulator.recorder != nil { _ = try? await simulator.stopRecording() }
+            await cookies.save()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -91,6 +111,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             settings = window
         }
         settings?.makeKeyAndOrderFront(nil)
+    }
+    @objc private func clearWebsiteData() {
+        let alert = NSAlert()
+        alert.messageText = "Clear all website data?"
+        alert.informativeText = "This signs you out of every site and removes cookies, storage and caches. Your saved passwords stay."
+        alert.addButton(withTitle: "Clear").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+            await cookies.save()
+            simulator?.reload()
+        }
     }
     @objc private func focusAddress() { toolbar?.focus() }
     @objc private func newTab() { simulator?.newTab(); toolbar?.focus() }
@@ -134,6 +167,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
         menu("Duo Preview", [
             item("Settings…", #selector(showSettings), ","),
+            item("Clear Website Data…", #selector(clearWebsiteData), ""),
             .separator(),
             item("Hide Duo Preview", #selector(NSApplication.hide(_:)), "h", mine: false),
             .separator(),

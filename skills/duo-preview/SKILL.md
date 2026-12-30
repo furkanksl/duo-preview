@@ -20,7 +20,7 @@ duo tab 1                      # switch
 duo tab close 2                # without a number, closes the current one
 ```
 
-Numbers shift when a tab closes, so list again. Tabs share cookies. Those marked asleep reload when you switch to them.
+Numbers shift when a tab closes, so list again. Tabs share cookies, and sites stay signed in after the app quits. Those marked asleep reload when you switch to them.
 
 ## Phones and rotation
 

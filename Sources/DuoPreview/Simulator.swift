@@ -96,10 +96,11 @@ final class Simulator: NSObject {
     /// What to do once a card has gone.
     @ObservationIgnored private var afterSheet: (() -> Void)?
 
-    init(assets: Assets, model: Model = .duo, passwords: Passwords? = nil) throws {
+    /// Without a `store`, everything websites save is forgotten on closing.
+    init(assets: Assets, model: Model = .duo, passwords: Passwords? = nil, store: WKWebsiteDataStore? = nil) throws {
         self.passwords = passwords ?? Passwords()
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = store ?? .nonPersistent()
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         configuration.allowsAirPlayForMediaPlayback = false
         configuration.setURLSchemeHandler(assets, forURLScheme: Assets.scheme)
