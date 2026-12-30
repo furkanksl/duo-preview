@@ -114,6 +114,7 @@ final class Simulator: NSObject {
                                            in: SiteBridge.world))
         // As on iOS, a page may only open a tab in answer to a touch.
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        Self.stopInnerBounce(configuration.preferences)
         self.configuration = configuration
         let site = Self.makeSite(configuration)
         current = Tab(id: 1, view: site, blank: false)
@@ -199,6 +200,17 @@ final class Simulator: NSObject {
         applyLayout()
         applyPose()
         _ = try load(Assets.demoAddress)
+    }
+
+    /// Pulling an area that scrolls inside a page past its end could leave it stuck there, as `makeSite` prevents for the page itself.
+    private static func stopInnerBounce(_ preferences: WKPreferences) {
+        let list = NSSelectorFromString("_features"), set = NSSelectorFromString("_setEnabled:forFeature:"), key = NSSelectorFromString("key")
+        guard WKPreferences.responds(to: list), preferences.responds(to: set),
+              let features = (WKPreferences.self as AnyObject).perform(list)?.takeUnretainedValue() as? [NSObject],
+              let bounce = features.first(where: { $0.responds(to: key) && $0.value(forKey: "key") as? String == "RubberBandingForSubScrollableRegionsEnabled" })
+        else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, false, bounce)
     }
 
     static func makeSite(_ configuration: WKWebViewConfiguration) -> WKWebView {

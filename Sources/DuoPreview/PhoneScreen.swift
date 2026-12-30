@@ -13,6 +13,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         didSet {
             guard site !== oldValue else { return }
             glide?.cancel()
+            gliding = nil
             oldValue.removeFromSuperview()
             pageClip.addSubview(site)
             arrange()
@@ -127,10 +128,12 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     private var fingerTask: Task<Void, Never>?
     private var wantsDrag = false
     private var glide: Task<Void, Never>?
+    /// Where the glide under way began.
+    private var gliding: CGPoint?
 
     /// Points are in CSS pixels of the whole screen.
     func touchDown(_ point: CGPoint) {
-        glide?.cancel()
+        stopGliding()
         wantsDrag = false
         origin = point
         fingerTask?.cancel()
@@ -282,7 +285,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
 
     /// A trackpad or wheel scroll over the glass.
     func scroll(with event: NSEvent, at point: CGPoint) {
-        glide?.cancel()
+        stopGliding()
         if chromeState.tabs != nil || chromeState.sheet != nil { return onGrid(event.scrollingDeltaY) }
         // Two fingers sideways on the address bar do what a swipe does.
         if event.phase == .began { trackpadSlide = chrome.action(at: point) == .address && chromeState.draft == nil ? 0 : nil }
@@ -310,15 +313,24 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         if let scroll = NSEvent(cgEvent: event) { site.scrollWheel(with: scroll) }
     }
 
+    /// WebKit has to hear that a glide is over before the next touch, or it keeps sending that one to the same area.
+    private func stopGliding() {
+        glide?.cancel()
+        glide = nil
+        if let gliding { scroll(by: .zero, at: gliding, phase: .ended, momentum: true) }
+        gliding = nil
+    }
+
     /// Keeps moving after a flick, slowing the way iOS does.
     private func coast(from point: CGPoint, _ initial: CGVector) {
         guard hypot(initial.dx, initial.dy) > 120 else { return }
+        gliding = point
         glide = Task {
             var velocity = initial, phase = NSEvent.Phase.began
             var last = ProcessInfo.processInfo.systemUptime
             while hypot(velocity.dx, velocity.dy) > 16 {
                 try? await Task.sleep(for: .milliseconds(8))
-                if Task.isCancelled { break }
+                if Task.isCancelled { return }
                 let now = ProcessInfo.processInfo.systemUptime, dt = now - last
                 last = now
                 scroll(by: CGVector(dx: velocity.dx * dt, dy: velocity.dy * dt), at: point, phase: phase, momentum: true)
@@ -327,7 +339,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
                 velocity = CGVector(dx: velocity.dx * decay, dy: velocity.dy * decay)
                 onChange()
             }
-            scroll(by: .zero, at: point, phase: .ended, momentum: true)
+            stopGliding()
         }
     }
 

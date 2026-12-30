@@ -116,6 +116,46 @@ struct PhoneTests {
         #expect(try await drag(220) == 0)
     }
 
+    /// Areas that scroll inside a page used to stay pulled down after a flick back to the top.
+    @Test func innerAreasStopAtTheirEnds() async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        let phone = simulator.phone, site = simulator.site
+        _ = try await site.evaluateJavaScript("""
+            document.body.innerHTML = '<div id=area style="height:300px;overflow-y:auto"><div style="height:2000px"></div></div><div style="height:3000px"></div>';
+            window.lowest = 0; const area = document.getElementById('area');
+            area.addEventListener('scroll', () => lowest = Math.min(lowest, area.scrollTop)); 1
+            """)
+        func number(_ script: String) async throws -> Double { try await site.evaluateJavaScript(script) as? Double ?? .nan }
+        func flick(_ dy: CGFloat) async throws {
+            let start = CGPoint(x: 150, y: dy > 0 ? 60 : 280)
+            phone.touchDown(start)
+            for step in 1...10 {
+                phone.touchMoved(CGPoint(x: start.x, y: start.y + dy * CGFloat(step) / 10))
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            phone.touchUp(CGPoint(x: start.x, y: start.y + dy))
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try await flick(-200)
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(try await number("area.scrollTop") > 100)
+        for _ in 0..<5 { try await flick(220) }
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await number("area.scrollTop") == 0)
+        #expect(try await number("lowest") == 0, "it went past the top")
+        // At its end, the page around it scrolls instead.
+        _ = try await site.evaluateJavaScript("area.scrollTop = 5000; 1")
+        try await Task.sleep(for: .milliseconds(500))
+        var moved: [Double] = []
+        for _ in 0..<2 {
+            try await flick(-200)
+            try await Task.sleep(for: .seconds(1))
+            moved.append(try await number("scrollY"))
+        }
+        #expect(moved[1] > 50, "\(moved)")
+    }
+
     /// Sites enlarge fields and drop hover effects for fingers, and the Mac's engine only knows about mice.
     @Test func mediaQueriesAnswerForAFinger() async throws {
         let simulator = try await ready()
