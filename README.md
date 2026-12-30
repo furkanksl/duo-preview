@@ -39,7 +39,7 @@ To update, run `git pull` and then `./scripts/run` again. `./scripts/build` buil
 | Switch tabs | Tap one in the row on an open Duo or an iPhone 13 on its side, swipe the address bar sideways, or ⇧⌘[ and ⇧⌘]. Swiping past the last tab opens a new one |
 | Go back or forward | Swipe in from the left or right edge of the page, or use the arrows |
 | Inspect | Right-click the page when the phone is flat, or use Safari's Develop menu |
-| Start afresh | Duo Preview › Clear Website Data…. Until then sites keep you signed in, even after quitting |
+| Start afresh | Duo Preview › Clear Website Data…. Until then sites keep you signed in, even after quitting. Your tabs come back too |
 | Save a screenshot | ⌘S, to the Desktop |
 | Record a video | The round button beside the camera, or ⇧⌘S; again to stop. Saves an MP4 of the phone to the Desktop, with a dot where you touch and no sound |
 

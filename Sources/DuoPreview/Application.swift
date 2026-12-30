@@ -51,6 +51,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             // Before anything can ask for a page, so the first one is already signed in.
             Task {
                 await cookies.restore()
+                simulator.keepTabs(in: SavedTabs.standardFile)
                 ready = true
                 attempt { try listen(simulator) }
             }
@@ -86,12 +87,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         ])
     }
 
-    /// Quitting saves the last cookies, and a recording if there is one.
+    /// Quitting saves the tabs, the last cookies, and a recording if there is one.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // A second copy that is giving way to the first has nothing to save.
         guard ready, listener != nil, let simulator else { return .terminateNow }
         Task {
             if simulator.recorder != nil { _ = try? await simulator.stopRecording() }
+            simulator.saveTabs()
             await cookies.save()
             sender.reply(toApplicationShouldTerminate: true)
         }

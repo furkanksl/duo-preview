@@ -36,6 +36,20 @@ final class Tab {
         (self.id, self.view, self.blank) = (id, view, blank)
     }
 
+    /// A tab from last time, asleep until it is visited.
+    init(id: Int, saved page: SavedTabs.Page) {
+        (self.id, blank, iconURL) = (id, page.blank, page.icon)
+        saved = (page.history, page.title, page.url)
+    }
+
+    /// What to keep of this tab for next time.
+    var page: SavedTabs.Page {
+        // A page that never arrived isn't in WebKit's record, so go by the address alone.
+        let missing = navigation != nil || navigationError != nil
+        return .init(url: missing ? requested ?? url : url, title: view == nil ? saved.title : view?.title ?? "", icon: iconURL,
+                     history: missing ? nil : (view == nil ? saved.state : view?.interactionState) as? Data, blank: blank && !missing)
+    }
+
     var url: URL? { view == nil ? saved.url : view?.url }
     var title: String {
         if blank { return "Start Page" }
@@ -69,7 +83,8 @@ final class Tab {
 
     func wake(in view: WKWebView) {
         self.view = view
-        if let state = saved.state { view.interactionState = state }
+        requested = saved.url
+        if let state = saved.state { view.interactionState = state } else if let url = saved.url { view.load(URLRequest(url: url)) }
         saved.state = nil
     }
 

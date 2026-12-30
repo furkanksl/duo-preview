@@ -44,6 +44,9 @@ final class Simulator: NSObject {
     @ObservationIgnored var tabs: [Tab]
     @ObservationIgnored var current: Tab
     @ObservationIgnored var lastTab = 1
+    /// Where the open tabs are kept between launches, if anywhere.
+    @ObservationIgnored var tabsFile: URL?
+    @ObservationIgnored var savingTabs: Task<Void, Never>?
     @ObservationIgnored let configuration: WKWebViewConfiguration
     /// Tabs kept running at once, the one on screen included.
     static let liveTabs = 4
@@ -915,6 +918,7 @@ final class Simulator: NSObject {
         // Past the last tab, Safari offers a new one.
         state.after = index + 1 < tabs.count ? label(tabs[index + 1]) : current.blank ? nil : "New Tab"
         phone.chromeState = state
+        tabsChanged()
     }
 
     // MARK: Screenshots

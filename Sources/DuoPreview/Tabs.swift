@@ -106,10 +106,16 @@ extension Simulator {
             """
             let found = try? await view.callAsyncJavaScript(find, contentWorld: SiteBridge.world) as? String
             let url = found.flatMap { URL(string: $0) }
-            guard tab.view === view, url == nil || url != tab.iconURL else { return }
+            guard tab.view === view, url == nil || url != tab.iconURL || tab.icon == nil else { return }
             tab.iconURL = url
-            var icon: NSImage?
-            if let url, let (data, _) = try? await URLSession.shared.data(from: url) { icon = NSImage(data: data) }
+            tab.icon = nil
+            if let url { fetchIcon(url, for: tab) } else { publish() }
+        }
+    }
+
+    func fetchIcon(_ url: URL, for tab: Tab) {
+        Task {
+            let icon = (try? await URLSession.shared.data(from: url)).flatMap { NSImage(data: $0.0) }
             guard tab.iconURL == url else { return }
             tab.icon = icon
             publish()

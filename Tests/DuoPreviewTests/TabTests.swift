@@ -139,6 +139,43 @@ struct TabTests {
         #expect(simulator.current.id == 1)
     }
 
+    @Test func tabsComeBackAfterQuitting() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "tabs-\(UUID().uuidString)/tabs.plist")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        do {
+            let simulator = try await ready()
+            defer { simulator.window.close() }
+            simulator.keepTabs(in: file)
+            #expect(simulator.tabs.count == 1, "there is nothing to bring back yet")
+            _ = try await simulator.site.evaluateJavaScript("history.pushState({}, '', '#two'); 1")
+            simulator.newTab()
+            try simulator.load("http://localhost:1/not-running")
+            for _ in 0..<60 where simulator.current.navigationError == nil { try await Task.sleep(for: .milliseconds(50)) }
+            simulator.newTab()
+            simulator.activate(simulator.tabs[0])
+            // Saved without being asked, in case the app is killed.
+            try await Task.sleep(for: .milliseconds(900))
+        }
+        let again = try await ready()
+        defer { again.window.close() }
+        again.keepTabs(in: file)
+        #expect(again.tabs.count == 3 && again.current === again.tabs[0])
+        #expect(again.tabs.map(\.blank) == [false, false, true])
+        #expect(again.tabs[1].address == "http://localhost:1/not-running" && again.tabs[1].view == nil)
+        for _ in 0..<60 where !again.canGoBack || again.loading { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(again.canGoBack, "back still works")
+        var page: String?
+        for _ in 0..<60 where page != "#twotrue" {
+            page = try? await again.site.evaluateJavaScript("location.hash + !!document.querySelector('#message')") as? String
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(page == "#twotrue")
+        again.activate(again.tabs[2])
+        #expect(again.phone.chromeState.blank)
+        again.activate(again.tabs[1])
+        #expect(again.url == "http://localhost:1/not-running")
+    }
+
     @Test func oldTabsSleepAndComeBack() async throws {
         let simulator = try await ready()
         defer { simulator.window.close() }
