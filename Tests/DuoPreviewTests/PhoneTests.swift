@@ -232,6 +232,95 @@ struct PhoneTests {
             && abs(phone.frame.width - glass.width) < 1 && abs(phone.frame.height - glass.height) < 1, "\(phone.frame), glass \(glass)")
     }
 
+    /// Every key here goes through the phone's own key handling, as from a real keyboard.
+    @Test(arguments: [0.0, 180, 110])
+    func addressIsEditedLikeAnyTextField(_ angle: Double) async throws {
+        let simulator = try await ready(), phone = simulator.phone, window = simulator.window
+        let board = NSPasteboard.general
+        let kept = (board.pasteboardItems ?? []).map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } }
+        defer {
+            window.close()
+            board.clearContents()
+            board.writeObjects(kept.map { saved in
+                let item = NSPasteboardItem()
+                for (type, data) in saved { item.setData(data, forType: type) }
+                return item
+            })
+        }
+        simulator.setAngle(angle, live: false)
+        try await simulator.waitForPose()
+        let field = try #require(phone.chrome.items.first { $0.action == .address }).rect
+        phone.touchDown(CGPoint(x: field.midX, y: field.midY))
+        phone.touchUp(CGPoint(x: field.midX, y: field.midY))
+        #expect(window.firstResponder === phone)
+        try await Task.sleep(for: .milliseconds(700)) // The field rides up with the keyboard.
+        func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) throws {
+            phone.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                                              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
+        }
+        func left(_ flags: NSEvent.ModifierFlags) throws { try key(123, "\u{F702}", flags.union([.function, .numericPad])) }
+        func right(_ flags: NSEvent.ModifierFlags) throws { try key(124, "\u{F703}", flags.union([.function, .numericPad])) }
+        var state: ScreenChrome.State { phone.chromeState }
+        func menu(_ name: String) { #expect(window.firstResponder?.tryToPerform(Selector((name)), with: nil) == true, "\(name)") }
+
+        let long = "localhost:3000/dashboard/usage?planRange=last24Hours&section=snapshots&filter=everything&page=twelve&sort=newest&direction=descending"
+        let count = (long as NSString).length
+        board.clearContents()
+        board.setString(long + "\n", forType: .string)
+        menu("paste:")
+        #expect(state.draft == long && state.draftSelection == NSRange(location: count, length: 0))
+        #expect(state.draftScroll > 0, "the end is in view")
+
+        try left(.command)
+        #expect(state.draftSelection.location == 0 && state.draftScroll == 0)
+        try right(.option)
+        #expect((1..<count).contains(state.draftSelection.location))
+        try right([.option, .shift])
+        #expect(state.draftSelection.length > 0)
+        try right(.command)
+        #expect(state.draftSelection == NSRange(location: count, length: 0) && state.draftScroll > 0)
+        try left([])
+        try await Task.sleep(for: .milliseconds(50)) // Undo goes back one event at a time.
+        phone.insertText("X", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(state.draft == String(long.dropLast()) + "X" + "g")
+        try await Task.sleep(for: .milliseconds(50))
+        menu("undo:")
+        #expect(state.draft == long)
+        menu("redo:")
+        #expect(state.draft != long)
+
+        menu("selectAll:")
+        #expect(state.draftSelection.length == count + 1)
+        menu("copy:")
+        #expect(board.string(forType: .string) == state.draft)
+        menu("cut:")
+        #expect(state.draft == "")
+        menu("paste:")
+        #expect(state.draft?.count == count + 1)
+        try key(51, "\u{7F}", .option)
+        #expect(state.draft?.hasSuffix("direction=") == true, "\(state.draft ?? "")")
+        #expect(state.draftScroll <= phone.chrome.draftOverflow)
+
+        // A finger moves the text along, and so do two on the trackpad.
+        let box = try #require(phone.chrome.draftBox), before = state.draftScroll, caret = state.draftSelection
+        phone.touchDown(CGPoint(x: box.minX + 40, y: box.midY))
+        for x in stride(from: 50.0, through: 140, by: 10) { phone.touchMoved(CGPoint(x: box.minX + x, y: box.midY)) }
+        phone.touchUp(CGPoint(x: box.minX + 140, y: box.midY))
+        #expect(abs(before - state.draftScroll - 100) < 1 && state.draftSelection == caret)
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 5000, wheel3: 0).flatMap { NSEvent(cgEvent: $0) })
+        phone.scroll(with: wheel, at: CGPoint(x: box.midX, y: box.midY))
+        #expect(state.draftScroll == 0)
+
+        // Tapping puts the caret under the finger, and twice picks the word.
+        let spot = CGPoint(x: box.minX + ScreenChrome.draftOffset(long, 4) + 0.5, y: box.midY)
+        phone.touchDown(spot)
+        phone.touchUp(spot)
+        #expect(state.draftSelection == NSRange(location: 4, length: 0))
+        phone.touchDown(spot)
+        phone.touchUp(spot, clicks: 2)
+        #expect(state.draftSelection == NSRange(location: 0, length: 9), "\(state.draftSelection)")
+    }
+
     /// Sites enlarge fields and drop hover effects for fingers, and the Mac's engine only knows about mice.
     @Test func mediaQueriesAnswerForAFinger() async throws {
         let simulator = try await ready()

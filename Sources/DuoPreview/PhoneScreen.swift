@@ -7,7 +7,7 @@ import WebKit
 /// It stays in the window at all times. Face-on it is what you see; while the phone is bent it sits behind
 /// the 3D view, still running, and touches found on the glass are handed to it by position.
 @MainActor
-final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
+final class PhoneScreen: NSView, @preconcurrency NSTextInputClient, NSMenuItemValidation {
     /// The current tab's page.
     var site: WKWebView {
         didSet {
@@ -115,6 +115,8 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         case drag
         case grid(last: CGPoint)
         case slide(start: CGFloat)
+        /// Moving a long address along while it is being typed.
+        case draft(last: CGFloat)
         /// Swiping in from the side of the page: back, or forward from the far side.
         case edge(start: CGFloat, forward: Bool)
     }
@@ -160,11 +162,17 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
                 chromeState.pressed = nil
                 touch = .grid(last: point)
             }
-            if action == .address, chromeState.draft == nil, let origin, abs(point.x - origin.x) > 7 {
+            if action == .address, chromeState.draft != nil, let origin, abs(point.x - origin.x) > 7 {
+                scrollDraft(by: point.x - origin.x)
+                touch = .draft(last: point.x)
+            } else if action == .address, chromeState.draft == nil, let origin, abs(point.x - origin.x) > 7 {
                 chromeState.pressed = nil
                 touch = .slide(start: origin.x)
                 onSlide(point.x - origin.x, false)
             }
+        case .draft(let last):
+            scrollDraft(by: point.x - last)
+            touch = .draft(last: point.x)
         case .slide(let start): onSlide(point.x - start, false)
         case .edge(let start, let forward):
             chromeState.edge = forward ? min(0, point.x - start) : max(0, point.x - start)
@@ -216,7 +224,9 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
         switch touch {
         case .control(let action):
             chromeState.pressed = nil
-            if let action, chrome.action(at: point) == action { onAction(action) }
+            if let action, chrome.action(at: point) == action {
+                if action == .address, chromeState.draft != nil { address.click(at: chrome.draftIndex(at: point.x), count: clicks) } else { onAction(action) }
+            }
         case .page(let start, let decision):
             Task {
                 _ = await decision.value
@@ -235,7 +245,7 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
             chromeState.edge = 0
             Task { _ = await sendTouch("cancel", point) }
             if far { onAction(forward ? .forward : .back) }
-        case .grid, nil: break
+        case .draft, .grid, nil: break
         }
         onChange()
     }
@@ -287,6 +297,11 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     func scroll(with event: NSEvent, at point: CGPoint) {
         stopGliding()
         if chromeState.tabs != nil || chromeState.sheet != nil { return onGrid(event.scrollingDeltaY) }
+        if chromeState.draft != nil, chrome.action(at: point) == .address {
+            // A plain mouse wheel only goes up and down.
+            let (dx, dy) = (event.scrollingDeltaX, event.scrollingDeltaY)
+            return scrollDraft(by: abs(dx) >= abs(dy) ? dx : dy)
+        }
         // Two fingers sideways on the address bar do what a swipe does.
         if event.phase == .began { trackpadSlide = chrome.action(at: point) == .address && chromeState.draft == nil ? 0 : nil }
         if let moved = trackpadSlide {
@@ -357,6 +372,57 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
 
     // MARK: Typing an address on the phone. Page fields get the Mac keyboard directly from WebKit.
 
+    let address = AddressEditor()
+
+    func beginDraft(_ text: String) {
+        address.begin(text)
+        chromeState.draft = text
+        chromeState.draftSelection = address.selection
+        chromeState.draftScroll = 0
+        address.onChange = { [weak self] in self?.showDraft() }
+    }
+
+    /// Draws what the editor now holds, moving along to keep the end that changed in view.
+    private func showDraft() {
+        guard chromeState.draft != nil else { return }
+        let before = chromeState.draftSelection, after = address.selection, text = address.text
+        guard text != chromeState.draft || after != before else { return }
+        var next = chromeState
+        (next.draft, next.draftSelection) = (text, after)
+        chromeState = next
+        let everything = after.length > 0 && after.length == (text as NSString).length
+        guard let box = chrome.draftBox, !everything else { return scrollDraft(by: 0) }
+        let edge = after.location != before.location && NSMaxRange(after) == NSMaxRange(before) ? after.location : NSMaxRange(after)
+        let x = ScreenChrome.draftOffset(text, edge), scroll = chromeState.draftScroll
+        scrollDraft(by: x < scroll ? scroll - x : x + 3 > scroll + box.width ? scroll + box.width - x - 3 : 0)
+    }
+
+    private func scrollDraft(by dx: CGFloat) {
+        let next = min(chrome.draftOverflow, max(0, chromeState.draftScroll - dx))
+        if next != chromeState.draftScroll { chromeState.draftScroll = next }
+    }
+
+    @objc func undo(_ sender: Any?) { address.undo.undo() }
+    @objc func redo(_ sender: Any?) { address.undo.redo() }
+    /// The page is inside this view, so its own undo would stop here if this always answered.
+    override func responds(to selector: Selector!) -> Bool {
+        if selector == #selector(undo(_:)) || selector == #selector(redo(_:)) { return chromeState.draft != nil }
+        return super.responds(to: selector)
+    }
+    @objc func cut(_ sender: Any?) { if chromeState.draft != nil { address.cutSelection() } }
+    @objc func copy(_ sender: Any?) { if chromeState.draft != nil { address.copySelection() } }
+    @objc func paste(_ sender: Any?) { if chromeState.draft != nil { address.pasteText() } }
+    override func selectAll(_ sender: Any?) { if chromeState.draft != nil { address.perform(#selector(NSResponder.selectAll(_:))) } }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard chromeState.draft != nil else { return false }
+        switch item.action {
+        case #selector(cut(_:)), #selector(copy(_:)): return address.selection.length > 0
+        case #selector(undo(_:)): return address.undo.canUndo
+        case #selector(redo(_:)): return address.undo.canRedo
+        default: return true
+        }
+    }
+
     var onText: (String) -> Void = { _ in }
     var onCommand: (Selector) -> Void = { _ in }
     override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
@@ -364,12 +430,9 @@ final class PhoneScreen: NSView, @preconcurrency NSTextInputClient {
     func insertText(_ string: Any, replacementRange: NSRange) {
         onText((string as? NSAttributedString)?.string ?? string as? String ?? "")
     }
-    @objc func paste(_ sender: Any?) {
-        if let text = NSPasteboard.general.string(forType: .string) { onText(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
-    }
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {}
     func unmarkText() {}
-    func selectedRange() -> NSRange { NSRange(location: 0, length: 0) }
+    func selectedRange() -> NSRange { chromeState.draft != nil ? address.selection : NSRange(location: 0, length: 0) }
     func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
     func hasMarkedText() -> Bool { false }
     func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }

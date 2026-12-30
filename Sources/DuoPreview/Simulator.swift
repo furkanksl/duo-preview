@@ -816,8 +816,7 @@ final class Simulator: NSObject {
         collapsed = false
         applyLayout()
         dismissKeyboard()
-        phone.chromeState.draft = text
-        phone.chromeState.draftSelected = !text.isEmpty
+        phone.beginDraft(text)
         endSlide()
         slideKeyboard(up: true) { $0.keyboard = Keyboard(kind: .webSearch, returnKey: .go, address: true) }
         window.makeFirstResponder(phone)
@@ -825,23 +824,17 @@ final class Simulator: NSObject {
     }
 
     private func typeAddress(_ text: String) {
-        guard let draft = phone.chromeState.draft else { return }
-        phone.chromeState.draft = (phone.chromeState.draftSelected ? "" : draft) + text
-        phone.chromeState.draftSelected = false
+        if phone.chromeState.draft != nil { phone.address.insert(text) }
     }
 
     private func addressCommand(_ selector: Selector) {
         guard let draft = phone.chromeState.draft else { return }
         switch selector {
-        case #selector(NSResponder.deleteBackward(_:)):
-            phone.chromeState.draft = phone.chromeState.draftSelected ? "" : String(draft.dropLast())
-            phone.chromeState.draftSelected = false
         case #selector(NSResponder.insertNewline(_:)):
             dismissKeyboard()
             if !draft.isEmpty { open(draft) }
         case #selector(NSResponder.cancelOperation(_:)): dismissKeyboard()
-        case #selector(NSResponder.selectAll(_:)): phone.chromeState.draftSelected = true
-        default: phone.chromeState.draftSelected = false
+        default: phone.address.perform(selector)
         }
     }
 

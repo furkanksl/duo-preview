@@ -33,7 +33,7 @@ To update, run `git pull` and then `./scripts/run` again. `./scripts/build` buil
 | Rotate | ⌥⌘R |
 | Scroll | Two fingers, or drag and flick like a finger |
 | Type | Tap a field, then use the on-screen keys or your Mac's keyboard |
-| Go somewhere | ⌘L, or tap the address on the phone. `localhost:3000` and `:3000` both work |
+| Go somewhere | ⌘L, or tap the address on the phone. `localhost:3000` and `:3000` both work. Mac shortcuts such as ⌥←, ⌘A and ⌘Z work there, and a long address scrolls when you drag it or use two fingers |
 | Open a tab | `+` on the phone, or ⌘T. Links that open a new window get their own tab |
 | See all tabs | The squares button on the phone, or ⇧⌘\. Tap a card to switch, × to close |
 | Switch tabs | Tap one in the row on an open Duo or an iPhone 13 on its side, swipe the address bar sideways, or ⇧⌘[ and ⇧⌘]. Swiping past the last tab opens a new one |

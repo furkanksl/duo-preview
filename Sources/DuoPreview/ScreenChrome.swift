@@ -50,7 +50,9 @@ struct ScreenChrome {
         var background = NSColor.white
         /// Text being typed into the address pill, or nil when it isn't being edited.
         var draft: String?
-        var draftSelected = false
+        /// What is selected in it, in UTF-16 units; empty where the caret is. And how far a long one has been moved along.
+        var draftSelection = NSRange(location: 0, length: 0)
+        var draftScroll: CGFloat = 0
         var keyboard: Keyboard?
         /// The keyboard that is sliding away, and how far up it or the current one is, from 0 to 1.
         var leaving: Keyboard?
@@ -82,6 +84,9 @@ struct ScreenChrome {
     /// How far the tab overview can scroll, and how far it has.
     private(set) var overflow: CGFloat = 0
     private(set) var scrolled: CGFloat = 0
+
+    /// Where an address being typed is drawn, for finding the letter under a finger.
+    private(set) var draftBox: CGRect?
 
     let ink: NSColor
     let dark: Bool
@@ -187,22 +192,61 @@ struct ScreenChrome {
     }
 
     func text(_ string: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight = .regular,
-                      color: NSColor? = nil, highlight: Bool = false, caret: Bool = false, tail: Bool = false) {
+                      color: NSColor? = nil) {
         let style = NSMutableParagraphStyle()
-        style.lineBreakMode = tail ? .byTruncatingHead : .byTruncatingTail
-        var attributes: [NSAttributedString.Key: Any] = [
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color ?? ink, .paragraphStyle: style,
         ]
-        if highlight { attributes[.backgroundColor] = NSColor.systemBlue.withAlphaComponent(0.25) }
         let line = NSAttributedString(string: string, attributes: attributes)
         let natural = line.size()
         let width = min(rect.width, ceil(natural.width))
         let box = CGRect(x: rect.midX - width / 2, y: rect.midY - natural.height / 2, width: width, height: natural.height)
         line.draw(with: box, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        if caret {
-            NSColor.systemBlue.setFill()
-            CGRect(x: box.maxX + 1, y: box.minY, width: 2, height: box.height).fill()
+    }
+
+    // MARK: An address being typed
+
+    private static func draftLine(_ text: String, _ color: NSColor = .black) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: color])
+    }
+
+    /// How far along the text a letter begins.
+    static func draftOffset(_ text: String, _ index: Int) -> CGFloat {
+        CTLineGetOffsetForStringIndex(CTLineCreateWithAttributedString(draftLine(text)), index, nil)
+    }
+
+    /// The gap between letters nearest to a point on the screen.
+    func draftIndex(at x: CGFloat) -> Int {
+        guard let draftBox, let draft = state.draft, !draft.isEmpty else { return 0 }
+        let along = max(0, x - draftBox.minX + state.draftScroll)
+        let index = CTLineGetStringIndexForPosition(CTLineCreateWithAttributedString(Self.draftLine(draft)), CGPoint(x: along, y: 0))
+        return index == kCFNotFound ? 0 : index
+    }
+
+    /// How far a draft can be moved along, leaving room for the caret.
+    var draftOverflow: CGFloat {
+        guard let draftBox, let draft = state.draft else { return 0 }
+        return max(0, Self.draftOffset(draft, (draft as NSString).length) + 3 - draftBox.width)
+    }
+
+    private func drawDraft(_ draft: String, in box: CGRect) {
+        let line = Self.draftLine(draft.isEmpty ? "Search or enter website name" : draft, draft.isEmpty ? ink.withAlphaComponent(0.4) : ink)
+        let height = line.size().height, x = box.minX - state.draftScroll, y = box.midY - height / 2
+        let selection = state.draftSelection
+        let start = Self.draftOffset(draft, selection.location), end = Self.draftOffset(draft, NSMaxRange(selection))
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: box.insetBy(dx: -2, dy: 0)).addClip()
+        if selection.length > 0 {
+            NSColor.systemBlue.withAlphaComponent(0.25).setFill()
+            CGRect(x: x + start, y: y, width: end - start, height: height).fill()
         }
+        line.draw(at: CGPoint(x: x, y: y))
+        if selection.length == 0 {
+            NSColor.systemBlue.setFill()
+            CGRect(x: x + start, y: y, width: 2, height: height).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     // MARK: Safari
@@ -395,8 +439,10 @@ struct ScreenChrome {
         let me = self
         let editing = state.draft != nil
         let reload = CGRect(x: rect.maxX - 46, y: rect.minY, width: 46, height: rect.height)
+        let box = rect.insetBy(dx: 20, dy: 0)
+        if editing { draftBox = box }
         add(rect, .address) { pressed in
-            me.glass(rect, radius: rect.height / 2, pressed: pressed, solid: true)
+            me.glass(rect, radius: rect.height / 2, pressed: pressed && !editing, solid: true)
             if me.state.loading {
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).addClip()
@@ -405,10 +451,7 @@ struct ScreenChrome {
                 NSGraphicsContext.restoreGraphicsState()
             }
             if let draft = me.state.draft {
-                let empty = draft.isEmpty
-                me.text(empty ? "Search or enter website name" : draft, in: rect.insetBy(dx: 24, dy: 0), size: 17,
-                        color: empty ? me.ink.withAlphaComponent(0.4) : nil,
-                        highlight: me.state.draftSelected && !empty, caret: !me.state.draftSelected && !empty, tail: true)
+                me.drawDraft(draft, in: box)
             } else {
                 // Three lines, the last one shorter.
                 me.ink.setFill()
