@@ -463,6 +463,26 @@ final class DeviceScene {
         SCNTransaction.commit()
     }
 
+    // While a window is being resized, SCNView's own projectPoint and unprojectPoint answer in the pixels of a
+    // buffer that still has the old size. The camera always faces straight ahead, so work it out from there.
+
+    /// Where a point in the scene appears in a view of this size.
+    func project(_ point: SCNVector3, in view: CGSize) -> CGPoint {
+        let scale = focal(view) / (camera.position.z - point.z)
+        return CGPoint(x: view.width / 2 + (point.x - camera.position.x) * scale, y: view.height / 2 + (point.y - camera.position.y) * scale)
+    }
+
+    /// The nearest and farthest things that could be seen at a point in a view of this size.
+    func ray(through point: CGPoint, in view: CGSize) -> (near: SCNVector3, far: SCNVector3) {
+        let eye = camera.position, focal = focal(view), lens = camera.camera
+        func at(_ depth: CGFloat) -> SCNVector3 {
+            SCNVector3(eye.x + (point.x - view.width / 2) * depth / focal, eye.y + (point.y - view.height / 2) * depth / focal, eye.z - depth)
+        }
+        return (at(lens?.zNear ?? 1), at(lens?.zFar ?? 100))
+    }
+
+    private func focal(_ view: CGSize) -> CGFloat { view.height / 2 / tan((camera.camera?.fieldOfView ?? 60) * .pi / 360) }
+
     private func turn(_ x: CGFloat, _ z: CGFloat) -> (CGFloat, CGFloat) {
         let c = cos(bend), s = sin(bend), dz = z - Self.hingeZ
         return (c * x + s * dz, -s * x + c * dz + Self.hingeZ)

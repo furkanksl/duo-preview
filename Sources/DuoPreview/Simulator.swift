@@ -457,8 +457,8 @@ final class Simulator: NSObject {
     private func placeScreen() {
         // Read the corners in the direction the phone is being held.
         let corners: [(CGFloat, CGFloat)] = roll.value == 1 ? [(0, 1), (1, 0)] : [(0, 0), (1, 1)]
-        let points = corners.map { stage.projectPoint(device.corner(display, u: $0.0, v: $0.1)) }
-        let a = CGPoint(x: points[0].x, y: points[0].y), b = CGPoint(x: points[1].x, y: points[1].y)
+        let points = corners.map { device.project(device.corner(display, u: $0.0, v: $0.1), in: stage.bounds.size) }
+        let a = points[0], b = points[1]
         let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
         guard rect.width > 10, rect.height > 10 else { return }
         let edge = device.outlines[display] ?? []
@@ -467,8 +467,8 @@ final class Simulator: NSObject {
 
     /// Where a point in the 3D view falls on the active display, in CSS pixels.
     func glassPoint(_ point: CGPoint) -> CGPoint? {
-        guard let hit = device.hit(from: stage.unprojectPoint(SCNVector3(point.x, point.y, 0)),
-                                   to: stage.unprojectPoint(SCNVector3(point.x, point.y, 1))), hit.display == display else { return nil }
+        let ray = device.ray(through: point, in: stage.bounds.size)
+        guard let hit = device.hit(from: ray.near, to: ray.far), hit.display == display else { return nil }
         let size = Painter.glassSize(display)
         let glass = CGPoint(x: hit.u * size.width, y: hit.v * size.height)
         return roll.value >= 0.5 ? CGPoint(x: size.height - glass.y, y: glass.x) : glass

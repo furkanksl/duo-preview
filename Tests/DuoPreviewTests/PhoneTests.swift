@@ -201,6 +201,37 @@ struct PhoneTests {
         #expect(abs(at[0] - (target.phone.x - phone.layout.page.minX)) < 3 && abs(at[1] - (target.phone.y - phone.layout.page.minY)) < 3, "\(at) for \(target.phone)")
     }
 
+    /// SceneKit measures in a stale buffer while a window edge is dragged, which once left the page beside the phone.
+    @Test(arguments: [false, true])
+    func pageStaysOnTheGlassWhileResizing(_ turned: Bool) async throws {
+        let simulator = try await ready()
+        let window = simulator.window, stage = simulator.stage, phone = simulator.phone
+        defer { window.close() }
+        window.setFrame(CGRect(x: 60, y: 60, width: 1000, height: 860), display: true)
+        simulator.setAngle(180, live: false)
+        simulator.turn(turned)
+        try await simulator.waitForPose()
+        try await Task.sleep(for: .milliseconds(300))
+        let start = NSSelectorFromString("_startLiveResize"), end = NSSelectorFromString("_endLiveResize")
+        try #require(window.responds(to: start) && window.responds(to: end))
+        window.perform(start)
+        for step in 1...20 {
+            window.setFrame(CGRect(x: 60, y: 60, width: 1000 - 12 * Double(step), height: 860 - 13 * Double(step)), display: true)
+            try await Task.sleep(for: .milliseconds(12))
+            #expect(stage.inLiveResize && stage.bounds.contains(phone.frame), "\(phone.frame) in \(stage.bounds)")
+            // A touch in the middle of the page still lands in the middle of the screen.
+            let middle = try #require(simulator.glassPoint(CGPoint(x: phone.frame.midX, y: phone.frame.midY)))
+            #expect(abs(middle.x - phone.layout.size.width / 2) < 2 && abs(middle.y - phone.layout.size.height / 2) < 2, "\(middle)")
+        }
+        window.perform(end)
+        try await Task.sleep(for: .milliseconds(400))
+        // At rest, SceneKit can be trusted to say where the glass is.
+        let ends = [(0.0, 0.0), (1.0, 1.0)].map { stage.projectPoint(simulator.device.corner(.inner, u: $0.0, v: $0.1)) }
+        let glass = CGRect(x: min(ends[0].x, ends[1].x), y: min(ends[0].y, ends[1].y), width: abs(ends[0].x - ends[1].x), height: abs(ends[0].y - ends[1].y))
+        #expect(abs(phone.frame.minX - glass.minX) < 1 && abs(phone.frame.minY - glass.minY) < 1
+            && abs(phone.frame.width - glass.width) < 1 && abs(phone.frame.height - glass.height) < 1, "\(phone.frame), glass \(glass)")
+    }
+
     /// Sites enlarge fields and drop hover effects for fingers, and the Mac's engine only knows about mice.
     @Test func mediaQueriesAnswerForAFinger() async throws {
         let simulator = try await ready()
