@@ -12,6 +12,8 @@ import Testing
     simulator.window.orderBack(nil)
     defer { simulator.window.close() }
     try await simulator.waitForPage()
+    // A plain cream page, so a pixel says whether it is in the film.
+    _ = try await simulator.site.evaluateJavaScript("document.body.innerHTML = ''; document.documentElement.style.background = document.body.style.background = '#faf4e7'; 1")
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -47,7 +49,7 @@ import Testing
         let c = try #require(bitmap.colorAt(x: Int(x * Recorder.size.width), y: Int(y * Recorder.size.height))?.usingColorSpace(.sRGB))
         return [c.redComponent, c.greenComponent, c.blueComponent]
     }
-    // The demo page is cream. Closed, the far left is backdrop; open, the phone reaches it.
+    // Closed, the far left is backdrop; open, the phone reaches it.
     let closed = try await colour(0.5, 0.5, 0.75), side = try await colour(0.5, 0.12, 0.8), opened = try await colour(duration - 0.2, 0.12, 0.8)
     #expect(closed[0] > 0.93 && closed[2] < closed[0] - 0.02, "page missing while closed: \(closed)")
     #expect(abs(side[0] - side[2]) < 0.02, "expected backdrop: \(side)")

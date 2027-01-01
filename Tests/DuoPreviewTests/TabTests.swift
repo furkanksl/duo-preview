@@ -139,6 +139,23 @@ struct TabTests {
         #expect(simulator.current.id == 1)
     }
 
+    @Test func aDemoPostcardOpensInItsOwnTab() async throws {
+        let simulator = try await ready()
+        defer { simulator.window.close() }
+        func run(_ command: String, _ arguments: String...) async {
+            let reply = await simulator.handle(Request(command: command, arguments: arguments))
+            #expect(reply.ok, "\(command) \(arguments): \(reply.message)")
+        }
+        await run("fill", "#message", "Hello from the hinge")
+        await run("fill", "#name", "Ada <b>")
+        await run("tap", "text=Send postcard")
+        await run("tap", "text=Open it in a new tab")
+        for _ in 0..<60 where simulator.tabs.count == 1 { try await Task.sleep(for: .milliseconds(50)) }
+        try await simulator.waitForPage()
+        #expect(simulator.tabs.count == 2 && simulator.current.title == "A card from İstanbul")
+        #expect(try await simulator.site.evaluateJavaScript("written.textContent + '/' + to.textContent") as? String == "Hello from the hinge/Ada <b>\nTürkiye")
+    }
+
     @Test func tabsComeBackAfterQuitting() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "tabs-\(UUID().uuidString)/tabs.plist")
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
