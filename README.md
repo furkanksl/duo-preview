@@ -21,6 +21,33 @@ The app is `dist/Duo Preview.app`. You can move it to your Applications folder a
 
 To let Claude Code or Codex use it, open **Settings** (⌘,) in the app and choose **Install All**.
 
+<details>
+<summary>Or set it up by hand</summary>
+
+Run this from the `duo-preview` folder. If you moved the app, change the first line to where it is now.
+
+```sh
+APP="$PWD/dist/Duo Preview.app/Contents"
+
+# The duo command
+mkdir -p ~/.local/bin
+ln -s "$APP/Helpers/duo" ~/.local/bin/duo
+
+# The skill for Claude Code
+mkdir -p ~/.claude/skills
+ln -s "$APP/Resources/skills/duo-preview" ~/.claude/skills/duo-preview
+
+# The skill for Codex
+mkdir -p ~/.codex/skills
+ln -s "$APP/Resources/skills/duo-preview" ~/.codex/skills/duo-preview
+```
+
+If your terminal can't find `duo`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new window. Then restart your agent so it picks up the skill.
+
+There is no MCP server to add. Any other agent that can run terminal commands can use `duo` too; `duo help` lists everything.
+
+</details>
+
 To update, run `git pull` and then `./scripts/run` again. `./scripts/build` builds without opening the app.
 
 ## Use
