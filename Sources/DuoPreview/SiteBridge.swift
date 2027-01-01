@@ -400,6 +400,16 @@ enum SiteBridge {
         report,
         setSafeArea,
         setCollapsed(value) { collapsed = value; },
+        // Focusing a field makes WebKit glide to it, which would carry anything measured meanwhile away.
+        async still(selector) {
+          const element = find(selector);
+          for (let calm = 0, tries = 0, last = place(element); calm < 3 && tries < 30; tries++) {
+            await new Promise(done => setTimeout(done, 30));
+            const box = place(element);
+            calm = Math.abs(box.top - last.top) < .5 && Math.abs(box.left - last.left) < .5 ? calm + 1 : 0;
+            last = box;
+          }
+        },
         // Scrolls a match into view and returns the point a finger would press.
         locate(selector, visible) {
           const element = find(selector);

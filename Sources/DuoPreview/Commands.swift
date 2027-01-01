@@ -274,6 +274,7 @@ extension Simulator {
 
     /// Finds an element once it holds still. Scrolling to it can shrink Safari's bar, which moves the page.
     private func locate(_ selector: String) async throws -> Spot {
+        _ = try await site.callAsyncJavaScript("await duoSite.still(selector)", arguments: ["selector": selector], contentWorld: SiteBridge.world)
         var spot = try await look(for: selector)
         for _ in 0..<12 {
             try await Task.sleep(for: .milliseconds(50))
